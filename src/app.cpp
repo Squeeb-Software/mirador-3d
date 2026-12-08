@@ -922,7 +922,7 @@ public:
         if (pill("New", bx, 4, 60, 18, false, "New scene (Ctrl+N)")) newScene();
         if (pill("Open", bx + 66, 4, 60, 18, false, "Open a .mir scene (Ctrl+O)")) openDialog(1);
         if (pill("Save", bx + 132, 4, 60, 18, false, "Save scene as .mir (Ctrl+S)")) openDialog(2);
-        if (pill("Export", bx + 198, 4, 60, 18, false, "Export the current render as PNG (Ctrl+E)")) openDialog(3);
+        if (pill("Export", bx + 198, 4, 60, 18, false, "Save a PNG at the image size set in Render Options (Ctrl+E)")) openDialog(3);
         if (pill("Help", bx + 264, 4, 60, 18, showHelp, "Show mouse and keyboard controls (F1)")) showHelp = !showHelp;
     }
 
@@ -1210,7 +1210,7 @@ public:
         if (pill("Ghost", 107, 428, 46, 16, ghost, "Keep the old render, dimmed, behind the wireframe after you change the scene (G)")) ghost = !ghost;
         bool anyBusy = mainR.running() || fileActive;
         if (pill("Stop", 9, 448, 70, 16, false, "Stop rendering (Esc)", anyBusy)) stopRenders();
-        if (pill("Save PNG", 83, 448, 70, 16, false, "Save the viewport render as PNG (Ctrl+E)", mainHas)) openDialog(3);
+        if (pill("Save PNG", 83, 448, 70, 16, false, "Save a PNG at the image size set in Render Options (Ctrl+E)", !fileActive)) openDialog(3);
         g.inset(9, 472, 144, 8, C::DARK);
         float prog = fileActive ? fileR.progress() : (mainHas ? mainR.progress() : 0.f);
         if (fileActive) g.vgrad(9, 472, (int)(144 * prog), 8, RGB(250, 200, 120), RGB(150, 90, 30));
@@ -1339,7 +1339,7 @@ public:
             {"New scene", "Ctrl+N", SDLK_N, C, 0},
             {"Open scene...", "Ctrl+O", SDLK_O, C, 0},
             {"Save scene...", "Ctrl+S", SDLK_S, C, 0},
-            {"Export PNG...", "Ctrl+E", SDLK_E, C, 0},
+            {"Save PNG...", "Ctrl+E", SDLK_E, C, 0},
             {"EDIT", nullptr, 0, N, 0},
             {"Undo", "Ctrl+Z", SDLK_Z, C, 0},
             {"Redo", "Ctrl+Y", SDLK_Y, C, 0},
@@ -1473,7 +1473,7 @@ public:
             "  1-4      camera/top/front/side views    Home  reset camera",
             "  Arrows   orbit camera",
             "  Ctrl+Z / Ctrl+Y undo/redo    Ctrl+N/O/S new/open/save",
-            "  O  render options   Ctrl+R  render to file   Ctrl+E  export PNG",
+            "  O  render options   Ctrl+R  render to file   Ctrl+E  save PNG",
             "  F1       this help       K         shortcut menu",
         };
         int yy = y + 50;
@@ -1822,7 +1822,7 @@ public:
         bool look = false;  // changes that alter how the image looks
         // ---- image size
         g.textShadow(x + 20, y + 40, "IMAGE SIZE", C::HI);
-        g.text(x + 120, y + 40, "for Render to File", C::DIM);
+        g.text(x + 120, y + 40, "for Save PNG, Export and Render to File", C::DIM);
         struct Preset { const char* name; int w, h; };
         static const Preset ps[8] = {{"Viewport", VW, VH},     {"HD 720p", 1280, 720},  {"Full HD", 1920, 1080},
                                      {"QHD 1440p", 2560, 1440}, {"4K UHD", 3840, 2160}, {"Square", 1080, 1080},
@@ -1880,9 +1880,9 @@ public:
         g.text(x + 20, y + 326, "Quality settings apply to the viewport render as well.", C::DIM);
         groove(x + 20, y + 344, w - 40);
         // ---- render to file
-        g.textShadow(x + 20, y + 356, "RENDER TO FILE", C::HI);
-        g.text(x + 20, y + 378, "Renders the framed view at full size in the background and saves a PNG.", C::DIM);
-        g.text(x + 20, y + 392, "You can keep working while it runs; Stop or Esc cancels it.", C::DIM);
+        g.textShadow(x + 20, y + 356, "SAVING", C::HI);
+        g.text(x + 20, y + 378, "PNGs are saved at the size above: the framed view is rendered at full", C::DIM);
+        g.text(x + 20, y + 392, "size in the background. Keep working while it runs; Stop or Esc cancels.", C::DIM);
         if (pill(fileActive ? "Rendering..." : "Render to File...", x + 20, y + 414, 200, 24, true,
                  "Choose where to save, then render at the size above (Ctrl+R)", !fileActive)) {
             if (!fileActive) { closeDialog(true); openDialog(4); return; }
@@ -1945,14 +1945,13 @@ public:
         else if (list[0]) app->fileResults.push_back({op, list[0]});
     }
     void openDialog(int op) {
-        if (op == 3 && !mainHas) { setStatus("Render the scene first, then export."); return; }
+        if ((op == 3 || op == 4) && fileActive) { setStatus("A PNG is already being rendered - wait for it or press Stop."); return; }
         static const SDL_DialogFileFilter sceneF[] = {{"Mirador 3D scene", "mir"}};
         static const SDL_DialogFileFilter pngF[] = {{"PNG image", "png"}};
         FileReq* rq = new FileReq{this, op};
         std::string home = homeDir();
         if (op == 1) SDL_ShowOpenFileDialog(fileCb, rq, win, sceneF, 1, home.c_str(), false);
         else if (op == 2) SDL_ShowSaveFileDialog(fileCb, rq, win, sceneF, 1, scenePath.empty() ? (home + "/landscape.mir").c_str() : scenePath.c_str());
-        else if (op == 3) SDL_ShowSaveFileDialog(fileCb, rq, win, pngF, 1, (home + "/render.png").c_str());
         else {
             char buf[64];
             std::snprintf(buf, sizeof buf, "/render-%dx%d.png", scene.render.width, scene.render.height);
@@ -1984,12 +1983,16 @@ public:
             std::string p = withExt(path, "mir");
             if (saveScene(scene, p)) { scenePath = p; setStatus("Saved " + p); }
             else setStatus("Could not save " + p);
-        } else if (op == 3) {
-            std::string p = withExt(path, "png");
-            if (writePNG(p, mainImg.px.data(), VW, VH)) setStatus("Exported " + p);
-            else setStatus("Could not write " + p);
-        } else if (op == 4) {
-            startFileRender(path);
+        } else if (op == 3 || op == 4) {
+            // PNGs are always saved at the image size from Render Options. If the finished viewport
+            // render already is that image, write it straight away; otherwise render it at that size.
+            scene.render.clampAll();
+            bool current = mainHas && mainR.finished() && !mainR.running() && rev == mainRev;
+            if (current && scene.render.width == VW && scene.render.height == VH) {
+                std::string p = withExt(path, "png");
+                if (writePNG(p, mainImg.px.data(), VW, VH)) setStatus("Saved " + std::to_string(VW) + " x " + std::to_string(VH) + " PNG to " + p);
+                else setStatus("Could not write " + p);
+            } else startFileRender(path);
         }
     }
     void processFiles() {
@@ -2436,11 +2439,30 @@ public:
         T.push_back({3, [&] { check(mainR.running() || mainR.finished(), "Random World builds a landscape and renders"); }});
         T.push_back({1, [&] {
             if (mainR.running()) { testIdx--; return; }
-            std::string f = testDir + "/selftest.png";
-            handleFile(3, f);
-            FILE* fp = std::fopen(f.c_str(), "rb");
-            check(fp != nullptr, "Export the render as PNG");
+            scene.render.width = 240;  // a square size, different from the viewport
+            scene.render.height = 240;
+            handleFile(3, testDir + "/selftest.png");
+        }});
+        T.push_back({1, [&] {
+            if (fileActive) { testIdx--; return; }
+            unsigned char hdr[24] = {};
+            FILE* fp = std::fopen((testDir + "/selftest.png").c_str(), "rb");
+            size_t n = fp ? std::fread(hdr, 1, 24, fp) : 0;
             if (fp) std::fclose(fp);
+            auto be = [&](int o) { return (hdr[o] << 24) | (hdr[o + 1] << 16) | (hdr[o + 2] << 8) | hdr[o + 3]; };
+            check(n == 24 && be(16) == 240 && be(20) == 240, "Save PNG uses the image size (240 x 240 square)");
+            // at the Viewport size, the finished viewport render is saved straight away
+            scene.render.width = VW;
+            scene.render.height = VH;
+            std::string f = testDir + "/selftest-viewport.png";
+            std::remove(f.c_str());
+            handleFile(3, f);
+            std::memset(hdr, 0, sizeof hdr);
+            fp = std::fopen(f.c_str(), "rb");
+            n = fp ? std::fread(hdr, 1, 24, fp) : 0;
+            if (fp) std::fclose(fp);
+            check(!fileActive && n == 24 && be(16) == VW && be(20) == VH, "Save PNG at Viewport size writes the render instantly");
+            scene.render = RenderOpts();
             injKey(SDLK_2);
         }});
         T.push_back({3, [&] { check(scene.cam.view == VIEW_TOP, "Key 2 switches to the top view"); injKey(SDLK_1); }});

@@ -62,7 +62,7 @@ The screen is laid out like the classic tools:
 | Materials Lab · Terrain Editor · Attributes · Land | `M` `T` `A` `L` |
 | Views | `1` camera, `2` top, `3` front, `4` side, `Home` reset |
 | Undo · redo · duplicate · delete | `Ctrl+Z` · `Ctrl+Y` · `Ctrl+D` · `Del` |
-| New · open · save · export PNG | `Ctrl+N` · `Ctrl+O` · `Ctrl+S` · `Ctrl+E` |
+| New · open · save · save PNG | `Ctrl+N` · `Ctrl+O` · `Ctrl+S` · `Ctrl+E` |
 | Wireframe over render · ghost old render | `Space` · `G` |
 | Render options · render to file | `O` · `Ctrl+R` |
 | Help overlay · shortcut menu | `F1` · `K` |
@@ -86,11 +86,13 @@ the scene.
   scene takes about 0.6 s, 1.2 s, 2.5 s and 9 s.
 * **Reflection depth**: how many times rays bounce between mirrors, water and glass (1-12).
 * **Exposure** and **Shadows**.
-* **Render to File...** (`Ctrl+R`): asks where to save, then renders the framed view at full
-  size in the background and writes a PNG. You can keep working; Stop or `Esc` cancels it.
+* **Saving**: **Save PNG** (left column), **Export** (title bar), `Ctrl+E`, and
+  **Render to File...** (`Ctrl+R`) all save at this image size. After you pick a file name,
+  the framed view is rendered at full size in the background and written as a PNG. You can
+  keep working; Stop or `Esc` cancels it. With the **Viewport** size and a finished render,
+  the PNG is saved instantly.
 
-The quality settings also apply to the viewport render. **Save PNG** / `Ctrl+E` still saves
-the viewport image at viewport size.
+The quality settings also apply to the viewport render.
 
 ![Render Options](docs/render-options.png)
 
