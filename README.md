@@ -1,0 +1,132 @@
+# Mirador 3D
+
+A fractal landscape studio and raytracer for Debian GNU/Linux, written in C++17 and
+compiled to a native binary. It recreates the feel of the classic late-90s landscape
+programs: a stone-and-brushed-metal interface, raytraced shape icons, a chrome camera
+trackball, sky presets, a Materials Lab, a Terrain Editor and a progressive renderer that
+resolves the image from fat pixels down to anti-aliased detail.
+
+![Mirador 3D](docs/screenshot.png)
+
+## Build and run (Debian 13 "trixie")
+
+```bash
+sudo apt install build-essential pkg-config libsdl3-dev
+make -j"$(nproc)"
+./mirador
+```
+
+### Install as a Debian package
+
+Prebuilt `.deb` files are attached to each [release](https://github.com/librelifecode/mirador-3d/releases). To build one yourself:
+
+```bash
+make deb
+sudo apt install ./build/mirador-3d_1.0.0~beta1_amd64.deb
+```
+
+This installs `/usr/bin/mirador`, a desktop menu entry and an icon. The only runtime
+dependency is `libsdl3-0`. `sudo make install` (prefix `/usr/local`) also works.
+
+## Using it
+
+The screen is laid out like the classic tools:
+
+* **Top palettes**: switch between **Create**, **Edit** and **Sky & Fog**.
+  * **Create**: water, cloud and ground planes; terrain; stone; sphere, cube, cylinder,
+    cone, pyramid, torus, disc; radial light. Also *Random World* and *Demo Scene*.
+  * **Edit**: Materials Lab tile, Move / Rotate / Resize modes, Attributes, Terrain Editor,
+    Land (drop onto the surface below), Duplicate, Delete, Randomize, Undo/Redo.
+  * **Sky & Fog**: eight sky presets, color swatches, the sun ball, and thumbwheels for
+    haze, fog, fog height, ambient, cloud cover, cloud height, sun power and stars.
+    Night skies get a moon opposite the sun.
+* **Left column**: nano preview (live mini render), camera trackball, pan/lift/zoom pads,
+  Camera/Top/Front/Side views, field of view, the **Render** sphere, AA, Wire and Ghost
+  toggles, progress, and an object list.
+* **Viewport**: wireframes with depth cueing and ground shadows. The selected object gets
+  red bracket handles and **A M E L** buttons (Attributes, Materials, terrain Edit, Land).
+  After you edit, the old render disappears and the wireframe shows until you render again.
+  Turn on **Ghost** (left column, or `G`) to keep the old render dimmed behind the wireframe instead.
+* **Bottom bar**: describes whatever control is under the mouse.
+* **Keys** (title bar, or `K`): a drop-down listing every keyboard shortcut. Click a row to run it.
+
+### Mouse and keys
+
+| Action | Control |
+| --- | --- |
+| Select / double-click for materials | Left click |
+| Move · rotate · resize (by mode) | Left drag (Shift: vertical / roll / height only) |
+| Orbit · pan · zoom | Right drag · middle drag · wheel |
+| Render / stop | `R` or `F5` / `Esc` |
+| Move / Rotate / Resize mode | `Q` `W` `E` |
+| Materials Lab · Terrain Editor · Attributes · Land | `M` `T` `A` `L` |
+| Views | `1` camera, `2` top, `3` front, `4` side, `Home` reset |
+| Undo · redo · duplicate · delete | `Ctrl+Z` · `Ctrl+Y` · `Ctrl+D` · `Del` |
+| New · open · save · export PNG | `Ctrl+N` · `Ctrl+O` · `Ctrl+S` · `Ctrl+E` |
+| Wireframe over render · ghost old render | `Space` · `G` |
+| Help overlay · shortcut menu | `F1` · `K` |
+
+Thumbwheels: drag sideways or use the mouse wheel; hold Shift for fine control.
+
+![Keyboard shortcut menu](docs/keys-menu.png)
+![Materials Lab](docs/materials-lab.png)
+![Terrain Editor](docs/terrain-editor.png)
+
+### Terrain Editor
+
+Generators (Fractal, Mountains, Ridges, Canyon, Volcano, Dunes) produce a new variation on
+every click. Filters: hydraulic Erode, Crater, Terraces, Smooth, Sharpen, Raise/Lower,
+Invert, Edge Fade, Add Noise and Normalize. Paint on the height map with the left button to
+raise land and the right button to lower it. You can set the grid to 64–512 and change the
+terrain's height. A raytraced preview updates as you work; drag it to spin it.
+
+### Materials
+
+There are 16 presets (Chrome, Gold Leaf, Glass, Ocean Water, Alpine Terrain, Red Canyon,
+Granite, White Marble, Mossy Rock, Lava Flow, Glacier Ice, Oak Wood, Checkerboard,
+Alien Glow, Terracotta, Meadow Ground). Each uses one of 10 procedural textures (solid,
+strata, marble, granite, altitude snow-line, wood, checker, mottled, lava, waves) and has
+diffuse, ambient, specular, shininess, metallic, reflection, transparency, refraction,
+bump and glow settings.
+
+## Command line
+
+```bash
+mirador examples/demo.mir                         # open a scene
+mirador --render examples/demo.mir out.png 1920 1080   # render without a window
+mirador --render demo out.png                     # render the built-in demo
+mirador --icon icon.png 256                       # render the app icon
+mirador --version
+```
+
+Scenes are saved as `.mir` text files.
+
+## How it works
+
+* `src/raytrace.cpp`: a multithreaded raytracer using all CPU cores. Terrains use a
+  height-field grid walk with per-cell and per-block height limits for speed; stones and
+  tori use sphere tracing. It also handles reflections, refraction, Fresnel water, hard
+  shadows, cloud shadows, height fog and haze. Images render progressively in 16→1 pixel
+  blocks, then an adaptive anti-aliasing pass.
+* `src/scene.cpp`: objects, the material and sky presets, terrain generators including
+  droplet-based hydraulic erosion, and the scene file format.
+* `src/gfx.cpp`, `src/app.cpp`: the interface, drawn in software into one framebuffer and
+  shown with SDL3. Includes the immediate-mode widgets, wireframes and dialogs.
+
+### Self-test
+
+`./mirador --selftest /tmp` opens the window and drives it with synthetic mouse and
+keyboard events: creating, dragging, rendering, the dialogs, sky controls, save/load and
+PNG export. It prints PASS/FAIL for each check.
+
+## License
+
+Copyright (C) 2026 librelifecode
+
+Mirador 3D is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of
+the License, or (at your option) any later version. It is distributed in the hope that it will
+be useful, but WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for the full text.
+
+*Mirador 3D is an original program inspired by the classic landscape tools of the 1990s.
+It shares no code or artwork with them.*

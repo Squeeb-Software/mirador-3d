@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mirador 3D
+GenericName=3D Landscape Studio
+Comment=Create and raytrace surreal fractal landscapes
+Exec=mirador %f
+Icon=mirador
+Terminal=false
+Categories=Graphics;3DGraphics;
+Keywords=landscape;terrain;raytracer;3d;render;

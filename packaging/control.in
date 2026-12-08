@@ -1,0 +1,15 @@
+Package: mirador-3d
+Version: @VERSION@
+Section: graphics
+Homepage: https://github.com/librelifecode/mirador-3d
+Priority: optional
+Architecture: @ARCH@
+Installed-Size: @SIZE@
+Depends: libsdl3-0
+Maintainer: Mirador 3D <mirador@localhost>
+Description: fractal landscape studio and raytracer
+ Mirador 3D is a 3D landscape studio in the spirit of the classic
+ late-90s landscape programs: build worlds from infinite water, ground
+ and cloud planes, eroded fractal terrains, stones and primitives,
+ dress them with procedural materials, set the sky, sun, haze and fog,
+ and watch the multithreaded raytracer resolve the image progressively.
