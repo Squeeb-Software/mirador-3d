@@ -3,7 +3,7 @@
 # Build deps:  sudo apt install build-essential pkg-config libsdl3-dev
 
 APP      := mirador
-VERSION  := 1.0.0~beta1
+VERSION  := 1.0.0~beta2
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g0
 CXXFLAGS += -std=c++17 -pthread -Wall -Wextra -Wno-unused-parameter -fno-math-errno

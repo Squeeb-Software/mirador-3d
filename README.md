@@ -22,7 +22,7 @@ Prebuilt `.deb` files are attached to each [release](https://github.com/librelif
 
 ```bash
 make deb
-sudo apt install ./build/mirador-3d_1.0.0~beta1_amd64.deb
+sudo apt install ./build/mirador-3d_1.0.0~beta2_amd64.deb
 ```
 
 This installs `/usr/bin/mirador`, a desktop menu entry and an icon. The only runtime
