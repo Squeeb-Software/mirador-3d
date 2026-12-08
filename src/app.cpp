@@ -175,7 +175,11 @@ public:
     unsigned rev = 1;
     std::vector<Scene> undoS, redoS;
 
-    Renderer mainR, nanoR, matR, terR;
+    Renderer mainR, nanoR, matR, terR, fileR;
+    bool fileActive = false;
+    std::string filePath;
+    int fileW = 0, fileH = 0;
+    RenderOpts roBackup;
     Img mainImg{VW, VH}, nanoImg{NW, NH}, matImg{220, 220}, terImg{220, 165};
     unsigned mainVer = ~0u, nanoVer = ~0u, matVer = ~0u, terVer = ~0u;
     bool mainHas = false;
@@ -183,7 +187,8 @@ public:
     uint64_t nanoT = 0, terT = 0;
 
     int palette = 0, editMode = 0;
-    bool aa = true, wireOver = false, ghost = false, showHelp = false, keysMenu = false, running = true;
+    int lastAA = 1;
+    bool wireOver = false, ghost = false, showHelp = false, keysMenu = false, running = true;
     UIState ui;
     std::vector<Img> icons, matThumbs, skyThumbs;
     Img selThumb{60, 60};
@@ -193,7 +198,7 @@ public:
     int vpButton = 0;
     bool vpDrag = false, dragUndo = false;
 
-    enum { DLG_NONE, DLG_MAT, DLG_TER, DLG_ATTR };
+    enum { DLG_NONE, DLG_MAT, DLG_TER, DLG_ATTR, DLG_RENDER };
     int dlg = DLG_NONE, dObj = -1;
     Material dMat;
     unsigned dMatRev = 1, dMatRendered = 0;
@@ -236,7 +241,9 @@ public:
     void undo() {
         if (undoS.empty()) { setStatus("Nothing to undo"); return; }
         redoS.push_back(scene);
+        RenderOpts ro = scene.render;
         scene = undoS.back();
+        scene.render = ro;  // render settings are not part of the edit history
         undoS.pop_back();
         if (sel >= (int)scene.objs.size()) sel = -1;
         dirty();
@@ -245,7 +252,9 @@ public:
     void redo() {
         if (redoS.empty()) { setStatus("Nothing to redo"); return; }
         undoS.push_back(scene);
+        RenderOpts ro = scene.render;
         scene = redoS.back();
+        scene.render = ro;
         redoS.pop_back();
         if (sel >= (int)scene.objs.size()) sel = -1;
         dirty();
@@ -343,7 +352,7 @@ public:
         uint32_t tc = luma(*c) > 0.55f ? RGB(20, 20, 20) : RGB(240, 236, 228);
         g.text(x + (w - Gfx::textW(label)) * 0.5f, y + (h - 8) * 0.5f, label, tc);
     }
-    bool scrub(const char* label, float x, float y, float w, float* v, float speed, int idx) {
+    bool scrub(const char* label, float x, float y, float w, float* v, float speed, int idx, const char* fmt = "%.2f") {
         uintptr_t id = ID(label, idx);
         bool over = hover(x, y, w, 18);
         if (over) ui.hint = "Drag left/right to change the value (Shift = fine). Mouse wheel also works.";
@@ -355,7 +364,7 @@ public:
         g.inset((int)x, (int)y, (int)w, 18, ui.active == id ? RGB(40, 52, 70) : C::DARK);
         g.text(x + 4, y + 5, label, C::DIM);
         char buf[32];
-        std::snprintf(buf, sizeof buf, "%.2f", *v);
+        std::snprintf(buf, sizeof buf, fmt, *v);
         g.text(x + w - 4 - Gfx::textW(buf), y + 5, buf, C::TEXT);
         return changed;
     }
@@ -578,7 +587,7 @@ public:
         setStatus(std::string("Sky: ") + scene.sky.name);
     }
     void startRender() {
-        mainR.start(scene, VW, VH, aa, 16);
+        mainR.start(scene, VW, VH, true, 16);
         mainRev = rev;
         mainHas = true;
         mainVer = ~0u;
@@ -1190,24 +1199,36 @@ public:
                 else startRender();
             }
         }
-        if (pill("AA", 9, 428, 46, 16, aa, "Smooth edges with an extra anti-aliasing pass")) aa = !aa;
+        {
+            int& a = scene.render.aa;
+            if (pill("AA", 9, 428, 46, 16, a > 0, "Anti-aliasing on/off (pick the level in Render Options)")) {
+                if (a > 0) { lastAA = a; a = 0; }
+                else a = lastAA > 0 ? lastAA : 1;
+            }
+        }
         if (pill("Wire", 58, 428, 46, 16, wireOver, "Always show the wireframe over the render (Space)")) wireOver = !wireOver;
         if (pill("Ghost", 107, 428, 46, 16, ghost, "Keep the old render, dimmed, behind the wireframe after you change the scene (G)")) ghost = !ghost;
-        if (pill("Stop", 9, 448, 70, 16, false, "Stop rendering (Esc)", mainR.running())) mainR.cancel();
-        if (pill("Save PNG", 83, 448, 70, 16, false, "Save the rendered image as PNG", mainHas)) openDialog(3);
+        bool anyBusy = mainR.running() || fileActive;
+        if (pill("Stop", 9, 448, 70, 16, false, "Stop rendering (Esc)", anyBusy)) stopRenders();
+        if (pill("Save PNG", 83, 448, 70, 16, false, "Save the viewport render as PNG (Ctrl+E)", mainHas)) openDialog(3);
         g.inset(9, 472, 144, 8, C::DARK);
-        float prog = mainHas ? mainR.progress() : 0.f;
-        g.vgrad(9, 472, (int)(144 * prog), 8, RGB(130, 180, 240), RGB(40, 80, 150));
+        float prog = fileActive ? fileR.progress() : (mainHas ? mainR.progress() : 0.f);
+        if (fileActive) g.vgrad(9, 472, (int)(144 * prog), 8, RGB(250, 200, 120), RGB(150, 90, 30));
+        else g.vgrad(9, 472, (int)(144 * prog), 8, RGB(130, 180, 240), RGB(40, 80, 150));
         char buf[64];
-        if (!mainHas) std::snprintf(buf, sizeof buf, "Ready");
+        if (fileActive) std::snprintf(buf, sizeof buf, "File %3.0f%% %6.1fs", prog * 100.f, fileR.elapsed());
+        else if (!mainHas) std::snprintf(buf, sizeof buf, "Ready");
         else if (mainR.running()) std::snprintf(buf, sizeof buf, "Pass %d/%d %5.1fs", mainR.passIndex() + 1, mainR.passCount(), mainR.elapsed());
         else if (mainR.finished()) std::snprintf(buf, sizeof buf, "Done in %.1fs", mainR.elapsed());
         else std::snprintf(buf, sizeof buf, "Stopped");
-        g.textCenter(81, 486, buf, C::TEXT);
-        groove(9, 502, 144);
-        g.textCenter(81, 508, "OBJECTS", C::DIM);
+        g.textCenter(81, 486, buf, fileActive ? C::HI : C::TEXT);
+        if (pill("Render Options...", 9, 498, 144, 16, dlg == DLG_RENDER,
+                 "Image size, anti-aliasing, reflections, exposure - and Render to File (O)"))
+            openRenderOptions();
+        groove(9, 520, 144);
+        g.textCenter(81, 526, "OBJECTS", C::DIM);
         // object list
-        int lx = 9, ly = 520, lw = 144, lh = 244, rows = lh / 12;
+        int lx = 9, ly = 538, lw = 144, lh = 226, rows = lh / 12;
         g.inset(lx, ly, lw, lh, RGB(24, 23, 22));
         int n = (int)scene.objs.size();
         bool overList = hover(lx, ly, lw, lh);
@@ -1245,6 +1266,7 @@ public:
         bool showWire = !mainHas || stale || wireOver;
         if (rendering && !stale && !wireOver) showWire = false;
         if (showWire) drawWireframe();
+        drawOutputFrame();
         g.noclip();
         g.bevel(VX - 2, VY - 2, VW + 4, VH + 4, RGB(16, 15, 14), RGB(150, 146, 138), 2);
         const char* vn[4] = {"CAMERA VIEW", "TOP VIEW", "FRONT VIEW", "SIDE VIEW"};
@@ -1339,6 +1361,8 @@ public:
             {"Render / stop", "R  F5", SDLK_R, N, 0},
             {"Wireframe over render", "Space", SDLK_SPACE, N, 1},
             {"Ghost old render", "G", SDLK_G, N, 2},
+            {"Render options...", "O", SDLK_O, N, 0},
+            {"Render to file...", "Ctrl+R", SDLK_R, C, 0},
             {"CAMERA", nullptr, 0, N, 0},
             {"Camera view", "1", SDLK_1, N, 0},
             {"Top view", "2", SDLK_2, N, 0},
@@ -1449,7 +1473,8 @@ public:
             "  1-4      camera/top/front/side views    Home  reset camera",
             "  Arrows   orbit camera",
             "  Ctrl+Z / Ctrl+Y undo/redo    Ctrl+N/O/S new/open/save",
-            "  Ctrl+E   export PNG      F1        this help   K  shortcut menu",
+            "  O  render options   Ctrl+R  render to file   Ctrl+E  export PNG",
+            "  F1       this help       K         shortcut menu",
         };
         int yy = y + 50;
         for (auto l : lines) {
@@ -1516,6 +1541,15 @@ public:
             if (editingName) { SDL_StopTextInput(win); editingName = false; }
             if (ok && dObj < (int)scene.objs.size()) scene.objs[dObj].name = nameBuf.empty() ? "Object" : nameBuf;
             else if (!ok) { undo(); }
+        }
+        if (dlg == DLG_RENDER) {
+            if (!ok) {
+                bool look = roBackup.aa != scene.render.aa || roBackup.depth != scene.render.depth ||
+                            roBackup.shadows != scene.render.shadows || roBackup.exposure != scene.render.exposure;
+                scene.render = roBackup;
+                if (look) dirty();
+            }
+            scene.render.clampAll();
         }
         matR.cancel();
         terR.cancel();
@@ -1726,6 +1760,142 @@ public:
         if (pill("Cancel", x + w - 100, y + h - 34, 80, 22, false, "Discard changes (Esc)")) closeDialog(false);
     }
 
+    // ------------------------------------------------------------ render options
+    void frameRect(int& fx, int& fy, int& fw, int& fh) const {
+        const RenderOpts& r = scene.render;
+        float ao = (float)r.width / r.height, av = (float)VW / VH;
+        if (ao >= av) { fw = VW; fh = (int)std::lround(VW / ao); }
+        else { fh = VH; fw = (int)std::lround(VH * ao); }
+        fx = VX + (VW - fw) / 2;
+        fy = VY + (VH - fh) / 2;
+    }
+    void drawOutputFrame() {
+        if (!scene.render.frame && dlg != DLG_RENDER) return;
+        int fx, fy, fw, fh;
+        frameRect(fx, fy, fw, fh);
+        if (fw >= VW - 2 && fh >= VH - 2) return;  // same shape as the viewport
+        if (fy > VY) { g.blend(VX, VY, VW, fy - VY, 0xFF000000, 0.55f); g.blend(VX, fy + fh, VW, VY + VH - fy - fh, 0xFF000000, 0.55f); }
+        if (fx > VX) { g.blend(VX, VY, fx - VX, VH, 0xFF000000, 0.55f); g.blend(fx + fw, VY, VX + VW - fx - fw, VH, 0xFF000000, 0.55f); }
+        g.rect(fx, fy, fw, fh, RGB(236, 206, 140));
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%d x %d", scene.render.width, scene.render.height);
+        g.textShadow(fx + fw - 8 - Gfx::textW(buf), fy + fh - 14, buf, RGB(236, 206, 140));
+    }
+    void openRenderOptions() {
+        if (dlg != DLG_NONE) return;
+        roBackup = scene.render;
+        dlg = DLG_RENDER;
+        dObj = -1;
+    }
+    void stopRenders() {
+        bool any = mainR.running() || fileActive;
+        mainR.cancel();
+        if (fileActive) fileR.cancel();
+        if (any) setStatus("Render stopped");
+    }
+    void startFileRender(const std::string& path) {
+        RenderOpts& r = scene.render;
+        r.clampAll();
+        filePath = withExt(path, "png");
+        fileW = r.width;
+        fileH = r.height;
+        fileR.start(scene, fileW, fileH, true, 1, frameScaleFor(fileW, fileH, VW, VH));
+        fileActive = true;
+        setStatus("Rendering " + std::to_string(fileW) + " x " + std::to_string(fileH) + " to " + filePath + "...");
+    }
+    void updateFileRender() {
+        if (!fileActive || fileR.running()) return;
+        fileActive = false;
+        if (!fileR.finished()) { setStatus("File render stopped"); return; }
+        std::vector<uint32_t> px((size_t)fileW * fileH);
+        fileR.copyTo(px.data());
+        char t[32];
+        std::snprintf(t, sizeof t, " (%.1fs)", fileR.elapsed());
+        if (writePNG(filePath, px.data(), fileW, fileH))
+            setStatus("Saved " + std::to_string(fileW) + " x " + std::to_string(fileH) + " render to " + filePath + t);
+        else setStatus("Could not write " + filePath);
+    }
+    void drawRenderOptions() {
+        int x = 330, y = 130, w = 620, h = 500;
+        dialogFrame(x, y, w, h, "RENDER OPTIONS", "Saved with the scene");
+        RenderOpts& r = scene.render;
+        bool look = false;  // changes that alter how the image looks
+        // ---- image size
+        g.textShadow(x + 20, y + 40, "IMAGE SIZE", C::HI);
+        g.text(x + 120, y + 40, "for Render to File", C::DIM);
+        struct Preset { const char* name; int w, h; };
+        static const Preset ps[8] = {{"Viewport", VW, VH},     {"HD 720p", 1280, 720},  {"Full HD", 1920, 1080},
+                                     {"QHD 1440p", 2560, 1440}, {"4K UHD", 3840, 2160}, {"Square", 1080, 1080},
+                                     {"Portrait", 1080, 1350},  {"Phone", 1080, 1920}};
+        for (int i = 0; i < 8; i++) {
+            float px = x + 20 + (i % 4) * 146, py = y + 58 + (i / 4) * 40;
+            bool on = r.width == ps[i].w && r.height == ps[i].h;
+            char hint[64];
+            std::snprintf(hint, sizeof hint, "Set the image size to %d x %d", ps[i].w, ps[i].h);
+            if (pill(ps[i].name, px, py, 140, 18, on, hint)) { r.width = ps[i].w; r.height = ps[i].h; }
+            char dim[24];
+            std::snprintf(dim, sizeof dim, "%d x %d", ps[i].w, ps[i].h);
+            g.textCenter(px + 70, py + 22, dim, on ? C::HI : C::DIM);
+        }
+        float fw = (float)r.width, fh = (float)r.height;
+        bool sz = scrub("Width", x + 20, y + 146, 160, &fw, 4.f, 901, "%.0f px");
+        sz |= scrub("Height", x + 190, y + 146, 160, &fh, 4.f, 902, "%.0f px");
+        if (sz) { r.width = (int)std::lround(fw); r.height = (int)std::lround(fh); r.clampAll(); }
+        if (pill("Swap", x + 360, y + 147, 70, 16, false, "Swap width and height (landscape / portrait)")) std::swap(r.width, r.height);
+        if (pill("Frame", x + 440, y + 147, 70, 16, r.frame,
+                 "Show the image's frame in the viewport so you can compose the shot")) r.frame = !r.frame;
+        char info[96];
+        double mp = (double)r.width * r.height / 1e6;
+        std::snprintf(info, sizeof info, "%.1f megapixels   aspect %.2f : 1", mp, (double)r.width / r.height);
+        g.text(x + 20, y + 174, info, C::TEXT);
+        groove(x + 20, y + 192, w - 40);
+        // ---- quality
+        g.textShadow(x + 20, y + 204, "QUALITY", C::HI);
+        g.textShadow(x + 20, y + 228, "Anti-aliasing", C::DIM);
+        static const char* aan[4] = {"Off", "Normal", "Fine", "Super"};
+        static const char* aah[4] = {"No anti-aliasing: fastest, jagged edges",
+                                     "Smooth high-contrast edges with 4-8 extra samples",
+                                     "Smooth all edges and fine texture with 8-16 samples",
+                                     "16 samples on every pixel: slowest, cleanest (about 10-17x longer)"};
+        for (int i = 0; i < 4; i++)
+            if (pill(aan[i], x + 140 + i * 92, y + 224, 86, 18, r.aa == i, aah[i])) { r.aa = i; if (i) lastAA = i; }
+        float depth = (float)r.depth;
+        if (wheel("Reflection depth", x + 20, y + 256, 280, &depth, 1, 12,
+                  "How many times rays bounce between mirrors and glass. More = deeper reflections, slower", "%.0f")) {
+            int d = (int)std::lround(depth);
+            if (d != r.depth) { r.depth = d; look = true; }
+        }
+        if (wheel("Exposure", x + 320, y + 256, 280, &r.exposure, 0.25f, 4.f,
+                  "Brighten or darken the whole image", "%.2f"))
+            look = true;
+        if (pill("Shadows", x + 20, y + 296, 100, 18, r.shadows, "Cast shadows from the sun, moon and lights")) {
+            r.shadows = !r.shadows;
+            look = true;
+        }
+        if (pill("Reset", x + 130, y + 296, 100, 18, false, "Restore the default quality settings")) {
+            RenderOpts d;
+            r.aa = d.aa; r.depth = d.depth; r.shadows = d.shadows; r.exposure = d.exposure;
+            look = true;
+        }
+        g.text(x + 20, y + 326, "Quality settings apply to the viewport render as well.", C::DIM);
+        groove(x + 20, y + 344, w - 40);
+        // ---- render to file
+        g.textShadow(x + 20, y + 356, "RENDER TO FILE", C::HI);
+        g.text(x + 20, y + 378, "Renders the framed view at full size in the background and saves a PNG.", C::DIM);
+        g.text(x + 20, y + 392, "You can keep working while it runs; Stop or Esc cancels it.", C::DIM);
+        if (pill(fileActive ? "Rendering..." : "Render to File...", x + 20, y + 414, 200, 24, true,
+                 "Choose where to save, then render at the size above (Ctrl+R)", !fileActive)) {
+            if (!fileActive) { closeDialog(true); openDialog(4); return; }
+        }
+        if (fileActive) {
+            g.inset(x + 232, y + 422, 200, 8, C::DARK);
+            g.vgrad(x + 232, y + 422, (int)(200 * fileR.progress()), 8, RGB(250, 200, 120), RGB(150, 90, 30));
+        }
+        if (look) dirty();
+        if (pill("OK", x + w - 190, y + h - 34, 80, 22, true, "Keep these settings (Enter)")) closeDialog(true);
+        if (pill("Cancel", x + w - 100, y + h - 34, 80, 22, false, "Restore the previous settings (Esc)")) closeDialog(false);
+    }
+
     void drawAttributes() {
         int x = 420, y = 190, w = 440, h = 330;
         Object& o = scene.objs[dObj];
@@ -1782,7 +1952,12 @@ public:
         std::string home = homeDir();
         if (op == 1) SDL_ShowOpenFileDialog(fileCb, rq, win, sceneF, 1, home.c_str(), false);
         else if (op == 2) SDL_ShowSaveFileDialog(fileCb, rq, win, sceneF, 1, scenePath.empty() ? (home + "/landscape.mir").c_str() : scenePath.c_str());
-        else SDL_ShowSaveFileDialog(fileCb, rq, win, pngF, 1, (home + "/render.png").c_str());
+        else if (op == 3) SDL_ShowSaveFileDialog(fileCb, rq, win, pngF, 1, (home + "/render.png").c_str());
+        else {
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "/render-%dx%d.png", scene.render.width, scene.render.height);
+            SDL_ShowSaveFileDialog(fileCb, rq, win, pngF, 1, (home + buf).c_str());
+        }
     }
     static std::string homeDir() {
         const char* h = std::getenv("HOME");
@@ -1813,6 +1988,8 @@ public:
             std::string p = withExt(path, "png");
             if (writePNG(p, mainImg.px.data(), VW, VH)) setStatus("Exported " + p);
             else setStatus("Could not write " + p);
+        } else if (op == 4) {
+            startFileRender(path);
         }
     }
     void processFiles() {
@@ -1832,7 +2009,7 @@ public:
                 else {
                     char buf[64];
                     std::snprintf(buf, sizeof buf, "/mirador-%ld.png", (long)std::time(nullptr));
-                    handleFile(3, home + buf);
+                    handleFile(op == 4 ? 4 : 3, home + buf);
                 }
             }
         }
@@ -1871,13 +2048,15 @@ public:
                 case SDLK_N: newScene(); break;
                 case SDLK_D: duplicateSel(); break;
                 case SDLK_E: openDialog(3); break;
+                case SDLK_R: if (!fileActive) openDialog(4); break;
                 default: break;
             }
             return;
         }
         switch (k) {
             case SDLK_R: case SDLK_F5: if (mainR.running()) mainR.cancel(); else startRender(); break;
-            case SDLK_ESCAPE: if (mainR.running()) { mainR.cancel(); setStatus("Render stopped"); } else if (showHelp) showHelp = false; else sel = -1; break;
+            case SDLK_O: openRenderOptions(); break;
+            case SDLK_ESCAPE: if (mainR.running() || fileActive) stopRenders(); else if (showHelp) showHelp = false; else sel = -1; break;
             case SDLK_DELETE: case SDLK_BACKSPACE: deleteSel(); break;
             case SDLK_TAB: cycleSel(shift ? -1 : 1); break;
             case SDLK_SPACE: wireOver = !wireOver; break;
@@ -1945,6 +2124,7 @@ public:
     // ------------------------------------------------------------ background renders
     void updateRenders() {
         uint64_t now = SDL_GetTicks();
+        updateFileRender();
         if (mainHas && mainR.version() != mainVer) {
             mainVer = mainR.version();
             mainR.copyTo(mainImg.px.data());
@@ -2022,10 +2202,11 @@ public:
             g.blend(0, 0, SW, SH, 0xFF000000, 0.45f);
             ui.enabled = !pk;
             ui.hint.clear();
-            if (dObj >= (int)scene.objs.size()) dlg = DLG_NONE;
+            if (dlg != DLG_RENDER && (dObj < 0 || dObj >= (int)scene.objs.size())) dlg = DLG_NONE;
             else if (dlg == DLG_MAT) drawMaterialLab();
             else if (dlg == DLG_TER) drawTerrainEditor();
             else if (dlg == DLG_ATTR) drawAttributes();
+            else if (dlg == DLG_RENDER) drawRenderOptions();
             occludeText(dlgX, dlgY, dlgW, dlgH, mark, 0.55f);
         }
         if (pk) {
@@ -2198,7 +2379,7 @@ public:
         T.push_back({2, [&] { check(scene.objs.size() == n0, "Ctrl+Z restores it"); sel = (int)n0 - 1; injKey(SDLK_M); }});
         T.push_back({2, [&] { check(dlg == DLG_MAT, "Key M opens the Materials Lab"); injClick(614, 222); }});
         T.push_back({2, [&] { check(dMat.name == "Gold Leaf", "Materials Lab: preset tile picks Gold Leaf"); injClick(880, 617); }});
-        T.push_back({2, [&] { check(dlg == DLG_NONE && scene.objs[sel].mat.name == "Gold Leaf", "Materials Lab: OK applies the material"); injClick(60, 551); }});
+        T.push_back({2, [&] { check(dlg == DLG_NONE && scene.objs[sel].mat.name == "Gold Leaf", "Materials Lab: OK applies the material"); injClick(60, 551 + 18); }});
         T.push_back({2, [&] {
             check(hasSel() && scene.objs[sel].type == OT_TERRAIN, "Object list: clicking a row selects the terrain");
             hm0 = hasSel() ? scene.objs[sel].hm.get() : nullptr;
@@ -2278,6 +2459,33 @@ public:
             injClick(700, 700);
         }});
         T.push_back({3, [&] { check(!keysMenu && scene.cam.view == VIEW_SIDE, "Clicking outside closes the menu without side effects"); injKey(SDLK_1); }});
+        T.push_back({3, [&] { injKey(SDLK_O); }});
+        T.push_back({3, [&] {
+            check(dlg == DLG_RENDER, "O opens Render Options");
+            injClick(330 + 20 + 70, 130 + 58 + 40 + 9);  // "4K UHD" preset
+        }});
+        T.push_back({3, [&] {
+            check(scene.render.width == 3840 && scene.render.height == 2160, "4K preset sets 3840 x 2160");
+            injKey(SDLK_ESCAPE);
+        }});
+        T.push_back({3, [&] {
+            check(dlg == DLG_NONE && scene.render.width == 1920 && scene.render.height == 1080,
+                  "Cancel restores the previous image size");
+            scene.render.width = 320;
+            scene.render.height = 180;
+            scene.render.aa = 2;
+            handleFile(4, testDir + "/file-render.png");
+        }});
+        T.push_back({1, [&] {
+            if (fileActive) { testIdx--; return; }
+            unsigned char hdr[24] = {};
+            FILE* fp = std::fopen((testDir + "/file-render.png").c_str(), "rb");
+            size_t n = fp ? std::fread(hdr, 1, 24, fp) : 0;
+            if (fp) std::fclose(fp);
+            auto be = [&](int o) { return (hdr[o] << 24) | (hdr[o + 1] << 16) | (hdr[o + 2] << 8) | hdr[o + 3]; };
+            check(n == 24 && be(16) == 320 && be(20) == 180, "Render to File writes a 320 x 180 PNG");
+            scene.render = RenderOpts();
+        }});
         T.push_back({3, [&] {
             std::printf("Self-test: %d passed, %d failed\n", testPass, testFails);
             running = false;
@@ -2316,6 +2524,7 @@ static void usage() {
         "  mirador                         start the studio\n"
         "  mirador SCENE.mir               start and open a scene\n"
         "  mirador --render SCENE.mir|demo OUT.png [W H]   render without a window\n"
+        "                                  (size defaults to the scene's Render Options)\n"
         "  mirador --icon OUT.png [SIZE]   render the application icon\n"
         "  mirador --version\n"
         "  mirador --help\n");
@@ -2323,7 +2532,7 @@ static void usage() {
 
 int main(int argc, char** argv) {
     std::string open, shot, selftestDir;
-    int shotPalette = -1, shotDialog = 0;
+    int shotPalette = -1, shotDialog = 0, shotW = 0, shotH = 0;
     bool shotRender = false, shotHelp = false, shotKeys = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -2337,13 +2546,16 @@ int main(int argc, char** argv) {
         }
         if (a == "--render" && i + 2 < argc) {
             std::string in = argv[i + 1], out = argv[i + 2];
-            int W = i + 4 < argc ? std::atoi(argv[i + 3]) : 1280, H = i + 4 < argc ? std::atoi(argv[i + 4]) : 720;
             Scene s;
             std::string err;
             if (in == "demo") s = defaultScene();
             else if (!loadScene(s, in, err)) { std::fprintf(stderr, "Cannot load %s: %s\n", in.c_str(), err.c_str()); return 1; }
+            // size: command line, else the scene's Render Options
+            if (i + 4 < argc) { s.render.width = std::atoi(argv[i + 3]); s.render.height = std::atoi(argv[i + 4]); }
+            s.render.clampAll();
+            int W = s.render.width, H = s.render.height;
             std::printf("Rendering %dx%d...\n", W, H);
-            auto px = renderNow(s, W, H, true);
+            auto px = renderNow(s, W, H, true, frameScaleFor(W, H, VW, VH));
             if (!writePNG(out, px.data(), W, H)) { std::fprintf(stderr, "Cannot write %s\n", out.c_str()); return 1; }
             std::printf("Wrote %s\n", out.c_str());
             return 0;
@@ -2357,12 +2569,13 @@ int main(int argc, char** argv) {
         if (a == "--palette" && i + 1 < argc) { shotPalette = std::atoi(argv[++i]); continue; }
         if (a == "--dialog" && i + 1 < argc) {
             std::string d = argv[++i];
-            shotDialog = d == "mat" ? 1 : d == "ter" ? 2 : d == "attr" ? 3 : 0;
+            shotDialog = d == "mat" ? 1 : d == "ter" ? 2 : d == "attr" ? 3 : d == "render" ? 4 : 0;
             continue;
         }
         if (a == "--shot-render") { shotRender = true; continue; }
         if (a == "--shot-help") { shotHelp = true; continue; }
         if (a == "--shot-keys") { shotKeys = true; continue; }
+        if (a == "--shot-size" && i + 2 < argc) { shotW = std::atoi(argv[i + 1]); shotH = std::atoi(argv[i + 2]); i += 2; continue; }
         if (a == "--selftest" && i + 1 < argc) { selftestDir = argv[++i]; continue; }
         if (a[0] != '-') open = a;
     }
@@ -2376,7 +2589,9 @@ int main(int argc, char** argv) {
         if (shotRender) { app->startRender(); app->shotWaitRender = true; }
         app->showHelp = shotHelp;
         app->keysMenu = shotKeys;
-        if (shotDialog) {
+        if (shotW > 0 && shotH > 0) { app->scene.render.width = shotW; app->scene.render.height = shotH; app->scene.render.clampAll(); }
+        if (shotDialog == 4) app->openRenderOptions();
+        else if (shotDialog) {
             int want = shotDialog == 2 ? OT_TERRAIN : OT_SPHERE;
             for (size_t i = 0; i < app->scene.objs.size(); i++)
                 if (app->scene.objs[i].type == want) { app->sel = (int)i; break; }

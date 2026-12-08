@@ -692,6 +692,9 @@ bool saveScene(const Scene& s, const std::string& path) {
     o << "cam ";
     wv(o, c.target);
     o << c.yaw << ' ' << c.pitch << ' ' << c.dist << ' ' << c.fov << ' ' << c.view << ' ' << c.ortho << '\n';
+    const RenderOpts& r = s.render;
+    o << "render " << r.width << ' ' << r.height << ' ' << r.aa << ' ' << r.depth << ' ' << (int)r.shadows << ' '
+      << r.exposure << ' ' << (int)r.frame << '\n';
     for (auto& ob : s.objs) {
         o << "obj " << ob.type << ' ' << enc(ob.name) << ' ' << ob.seed << '\n';
         o << "xf "; wv(o, ob.pos); wv(o, ob.rot); wv(o, ob.scl); o << '\n';
@@ -710,6 +713,17 @@ bool saveScene(const Scene& s, const std::string& path) {
         o << "end\n";
     }
     return (bool)o;
+}
+
+void RenderOpts::clampAll() {
+    width = std::max(16, std::min(7680, width));
+    height = std::max(16, std::min(7680, height));
+    // keep the image under ~33 megapixels (8K UHD) so it fits in memory
+    const double maxPx = 7680.0 * 4320.0;
+    if ((double)width * height > maxPx) height = std::max(16, (int)(maxPx / width));
+    aa = std::max(0, std::min(3, aa));
+    depth = std::max(1, std::min(12, depth));
+    exposure = clampf(exposure, 0.25f, 4.f);
 }
 
 bool loadScene(Scene& s, const std::string& path, std::string& err) {
@@ -733,6 +747,13 @@ bool loadScene(Scene& s, const std::string& path, std::string& err) {
             in >> k.sunPower >> k.ambient >> k.haze >> k.fog >> k.fogHeight >> k.cloudCover >> k.cloudHeight >>
                 k.cloudScale >> k.stars >> sh;
             k.shadows = sh != 0;
+        } else if (tok == "render") {
+            RenderOpts& r = ns.render;
+            int sh = 1, fr = 1;
+            in >> r.width >> r.height >> r.aa >> r.depth >> sh >> r.exposure >> fr;
+            r.shadows = sh != 0;
+            r.frame = fr != 0;
+            r.clampAll();
         } else if (tok == "cam") {
             Camera& c = ns.cam;
             c.target = rv(in);

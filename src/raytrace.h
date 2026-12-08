@@ -22,7 +22,11 @@ struct RScene {
     float sunVis = 1, moonVis = 0, tBias = 0;
     V3 cloudOff;
     std::vector<int> lights;
-    void prepare(const Scene& s, float aspect);
+    int maxDepth = 5;
+    float exposure = 1.f;
+    // frameScale < 1 narrows the vertical field of view so a different output aspect
+    // matches the frame drawn in the viewport
+    void prepare(const Scene& s, float aspect, float frameScale = 1.f);
 };
 
 struct Hit {
@@ -44,8 +48,9 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    // Starts a progressive render. Passes: block sizes maxBlock..1, then optional anti-alias pass.
-    void start(const Scene& sc, int w, int h, bool antialias, int maxBlock = 16);
+    // Starts a progressive render. Passes: block sizes maxBlock..1, then an anti-alias pass at the
+    // scene's quality level (sc.render.aa) unless antialias is false.
+    void start(const Scene& sc, int w, int h, bool antialias, int maxBlock = 16, float frameScale = 1.f);
     void cancel();
     void wait();
     bool running() const { return busy_.load(); }
@@ -72,10 +77,12 @@ private:
     int passes_ = 0;
     std::unique_ptr<RScene> rs_;
     int W_ = 0, H_ = 0, maxBlock_ = 16;
-    bool aa_ = true;
+    int aa_ = 1;
     std::vector<V3> hdr_;
     std::unique_ptr<std::atomic<uint32_t>[]> pix_;
 };
 
 // Convenience: blocking render to a pixel array (ARGB)
-std::vector<uint32_t> renderNow(const Scene& sc, int w, int h, bool antialias);
+std::vector<uint32_t> renderNow(const Scene& sc, int w, int h, bool antialias, float frameScale = 1.f);
+// Field-of-view scale that makes an outW x outH image match a frame inside a viewW x viewH view
+float frameScaleFor(int outW, int outH, int viewW, int viewH);

@@ -12,13 +12,17 @@
 #include <chrono>
 #include "noise.h"
 
-static constexpr int MAX_DEPTH = 5;
 static constexpr float EPS = 0.02f;
 
-void RScene::prepare(const Scene& s, float aspect) {
+void RScene::prepare(const Scene& s, float aspect, float frameScale) {
     sc = s;
     sc.updateAll();
     sc.cam.update(aspect);
+    sc.cam.tanH *= frameScale;
+    sc.cam.ortho *= frameScale;
+    maxDepth = std::max(1, std::min(12, s.render.depth));
+    exposure = clampf(s.render.exposure, 0.25f, 4.f);
+    if (!s.render.shadows) sc.sky.shadows = false;
     const Sky& k = sc.sky;
     sunDir = k.sunDir();
     moonDir = norm(V3(-sunDir.x, std::fabs(sunDir.y) + 0.15f, -sunDir.z));
@@ -696,7 +700,7 @@ static V3 shade(const RScene& rs, const Ray& r, const Hit& h, int depth, float t
     if (m.reflect > 0 || m.transp > 0) kr = std::min(1.f, m.reflect + (1.f - m.reflect) * fres * (m.metallic > 0.5f ? 0.3f : 1.f));
     if (m.reflect <= 0 && m.transp > 0) kr = 0.04f + 0.96f * fres;
 
-    if (m.transp > 0.001f && depth < MAX_DEPTH) {
+    if (m.transp > 0.001f && depth < rs.maxDepth) {
         V3 n = Ng;
         float eta;
         if (!backface) eta = 1.f / m.ior;
@@ -712,7 +716,7 @@ static V3 shade(const RScene& rs, const Ray& r, const Hit& h, int depth, float t
         }
         col = mix(col, tc, m.transp * (1.f - kr));
     }
-    if (kr > 0.002f && depth < MAX_DEPTH) {
+    if (kr > 0.002f && depth < rs.maxDepth) {
         V3 R = reflect(r.d, N);
         if (dot(R, Ng * (backface ? -1.f : 1.f)) < 0) R = reflect(r.d, Ng * (backface ? -1.f : 1.f));
         V3 rc = trace(rs, Ray{Po, norm(R)}, depth + 1, 0.f, rng);
@@ -742,7 +746,13 @@ static V3 trace(const RScene& rs, const Ray& r, int depth, float tBias, Rng& rng
 
 V3 renderSample(const RScene& rs, float px, float py, int W, int H, Rng& rng) {
     Ray r = rs.sc.cam.ray(px, py, W, H);
-    return trace(rs, r, 0, rs.tBias, rng);
+    return trace(rs, r, 0, rs.tBias, rng) * rs.exposure;
+}
+
+float frameScaleFor(int outW, int outH, int viewW, int viewH) {
+    if (outW <= 0 || outH <= 0 || viewW <= 0 || viewH <= 0) return 1.f;
+    float ao = (float)outW / outH, av = (float)viewW / viewH;
+    return std::min(1.f, av / ao);
 }
 
 uint32_t toPixel(const V3& c) {
@@ -769,7 +779,7 @@ void Renderer::wait() {
     busy_ = false;
 }
 
-void Renderer::start(const Scene& sc, int w, int h, bool antialias, int maxBlock) {
+void Renderer::start(const Scene& sc, int w, int h, bool antialias, int maxBlock, float frameScale) {
     cancel();
     if (w <= 0 || h <= 0) return;
     if (w != W_ || h != H_ || !pix_) {
@@ -777,10 +787,10 @@ void Renderer::start(const Scene& sc, int w, int h, bool antialias, int maxBlock
         for (size_t i = 0; i < (size_t)w * h; i++) pix_[i].store(0xFF202020u, std::memory_order_relaxed);
     }
     W_ = w; H_ = h;
-    aa_ = antialias;
+    aa_ = antialias ? std::max(0, std::min(3, sc.render.aa)) : 0;
     maxBlock_ = maxBlock;
     rs_.reset(new RScene());
-    rs_->prepare(sc, (float)w / h);
+    rs_->prepare(sc, (float)w / h, frameScale);
     hdr_.assign((size_t)w * h, V3(0));
     passes_ = 0;
     for (int b = maxBlock; b >= 1; b /= 2) passes_++;
@@ -847,6 +857,9 @@ void Renderer::run() {
         pass_ = passNo;
         static const float off[8][2] = {{0.125f, 0.375f}, {0.375f, 0.875f}, {0.625f, 0.125f}, {0.875f, 0.625f},
                                         {0.0625f, 0.6875f}, {0.3125f, 0.1875f}, {0.5625f, 0.9375f}, {0.8125f, 0.4375f}};
+        // level 1: edges only, 4-8 samples; level 2: softer edges too, 8-16; level 3: every pixel, 16
+        const float thresh = aa_ == 1 ? 0.045f : (aa_ == 2 ? 0.02f : -1.f);
+        const int nLo = aa_ == 1 ? 4 : (aa_ == 2 ? 8 : 16), nHi = aa_ == 1 ? 8 : 16;
         runPass(
             [&](int y, Rng& rng) {
                 for (int x = 0; x < W; x++) {
@@ -856,10 +869,15 @@ void Renderer::run() {
                     if (x < W - 1) md = std::max(md, std::fabs(l - luma(vclamp(hdr_[(size_t)y * W + x + 1], 0, 1.5f))));
                     if (y > 0) md = std::max(md, std::fabs(l - luma(vclamp(hdr_[(size_t)(y - 1) * W + x], 0, 1.5f))));
                     if (y < H - 1) md = std::max(md, std::fabs(l - luma(vclamp(hdr_[(size_t)(y + 1) * W + x], 0, 1.5f))));
-                    if (md < 0.045f) continue;
-                    int ns = md > 0.2f ? 8 : 4;
+                    if (md < thresh) continue;
+                    int ns = md > 0.2f ? nHi : nLo;
                     V3 acc(0);
-                    for (int s = 0; s < ns; s++) acc += vclamp(renderSample(rs, x + off[s][0], y + off[s][1], W, H, rng), 0, 4.f);
+                    for (int s = 0; s < ns; s++) {
+                        float ox, oy;
+                        if (ns <= 8) { ox = off[s][0]; oy = off[s][1]; }
+                        else { ox = ((s & 3) + rng.next()) * 0.25f; oy = ((s >> 2) + rng.next()) * 0.25f; }
+                        acc += vclamp(renderSample(rs, x + ox, y + oy, W, H, rng), 0, 4.f);
+                    }
                     acc = (acc + vclamp(c, 0, 4.f)) / (float)(ns + 1);
                     pix_[(size_t)y * W + x].store(toPixel(acc), std::memory_order_relaxed);
                 }
@@ -873,9 +891,9 @@ void Renderer::run() {
     busy_ = false;
 }
 
-std::vector<uint32_t> renderNow(const Scene& sc, int w, int h, bool antialias) {
+std::vector<uint32_t> renderNow(const Scene& sc, int w, int h, bool antialias, float frameScale) {
     Renderer r;
-    r.start(sc, w, h, antialias, 1);
+    r.start(sc, w, h, antialias, 1, frameScale);
     r.wait();
     std::vector<uint32_t> out((size_t)w * h);
     r.copyTo(out.data());

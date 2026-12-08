@@ -128,10 +128,22 @@ struct Camera {
     void camToScreen(const V3& c, float W, float H, float& sx, float& sy) const;
 };
 
+// Output image and quality settings (saved with the scene)
+struct RenderOpts {
+    int width = 1920, height = 1080;  // size of "Render to File" images
+    int aa = 1;                       // anti-aliasing: 0 off, 1 normal, 2 fine, 3 super
+    int depth = 5;                    // reflection / refraction bounces
+    bool shadows = true;
+    float exposure = 1.f;
+    bool frame = true;                // show the output frame in the viewport
+    void clampAll();
+};
+
 struct Scene {
     std::vector<Object> objs;
     Sky sky;
     Camera cam;
+    RenderOpts render;
     void updateAll() { for (auto& o : objs) o.update(); }
 };
 

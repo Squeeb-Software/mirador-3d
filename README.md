@@ -42,7 +42,7 @@ The screen is laid out like the classic tools:
     Night skies get a moon opposite the sun.
 * **Left column**: nano preview (live mini render), camera trackball, pan/lift/zoom pads,
   Camera/Top/Front/Side views, field of view, the **Render** sphere, AA, Wire and Ghost
-  toggles, progress, and an object list.
+  toggles, progress, **Render Options...**, and an object list.
 * **Viewport**: wireframes with depth cueing and ground shadows. The selected object gets
   red bracket handles and **A M E L** buttons (Attributes, Materials, terrain Edit, Land).
   After you edit, the old render disappears and the wireframe shows until you render again.
@@ -64,6 +64,7 @@ The screen is laid out like the classic tools:
 | Undo · redo · duplicate · delete | `Ctrl+Z` · `Ctrl+Y` · `Ctrl+D` · `Del` |
 | New · open · save · export PNG | `Ctrl+N` · `Ctrl+O` · `Ctrl+S` · `Ctrl+E` |
 | Wireframe over render · ghost old render | `Space` · `G` |
+| Render options · render to file | `O` · `Ctrl+R` |
 | Help overlay · shortcut menu | `F1` · `K` |
 
 Thumbwheels: drag sideways or use the mouse wheel; hold Shift for fine control.
@@ -71,6 +72,27 @@ Thumbwheels: drag sideways or use the mouse wheel; hold Shift for fine control.
 ![Keyboard shortcut menu](docs/keys-menu.png)
 ![Materials Lab](docs/materials-lab.png)
 ![Terrain Editor](docs/terrain-editor.png)
+
+### Render options
+
+Click **Render Options...** in the left column, or press `O`. The settings are saved with
+the scene.
+
+* **Image size**: presets from 720p to 4K, square, portrait and phone, or type any width and
+  height up to 7680 pixels (about 33 megapixels at most). **Swap** flips landscape and
+  portrait. When the image is a different shape from the viewport, **Frame** shows what the
+  picture will include: everything outside the gold outline is dimmed.
+* **Anti-aliasing**: Off, Normal, Fine or Super. At 1920 x 1080 on a 16-core machine, the demo
+  scene takes about 0.6 s, 1.2 s, 2.5 s and 9 s.
+* **Reflection depth**: how many times rays bounce between mirrors, water and glass (1-12).
+* **Exposure** and **Shadows**.
+* **Render to File...** (`Ctrl+R`): asks where to save, then renders the framed view at full
+  size in the background and writes a PNG. You can keep working; Stop or `Esc` cancels it.
+
+The quality settings also apply to the viewport render. **Save PNG** / `Ctrl+E` still saves
+the viewport image at viewport size.
+
+![Render Options](docs/render-options.png)
 
 ### Terrain Editor
 
@@ -94,7 +116,7 @@ bump and glow settings.
 ```bash
 mirador examples/demo.mir                         # open a scene
 mirador --render examples/demo.mir out.png 1920 1080   # render without a window
-mirador --render demo out.png                     # render the built-in demo
+mirador --render demo out.png                     # size and quality from the scene's Render Options
 mirador --icon icon.png 256                       # render the app icon
 mirador --version
 ```
