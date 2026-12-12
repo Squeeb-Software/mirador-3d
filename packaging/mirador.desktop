@@ -8,3 +8,4 @@ Icon=mirador
 Terminal=false
 Categories=Graphics;3DGraphics;
 Keywords=landscape;terrain;raytracer;3d;render;
+MimeType=application/x-mirador-scene;

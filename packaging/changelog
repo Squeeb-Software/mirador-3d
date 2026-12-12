@@ -1,0 +1,27 @@
+mirador-3d (1.0.0) stable; urgency=medium
+
+  * First stable release.
+  * Debian packages for amd64 and arm64, built by GitHub Actions and
+    published in an APT repository on GitHub Pages.
+  * Manual page, and .mir scene files open in Mirador 3D from the
+    file manager.
+
+ -- librelifecode <librelifecode@users.noreply.github.com>  Sat, 12 Dec 2026 12:00:00 +0000
+
+mirador-3d (1.0.0~beta3) unstable; urgency=medium
+
+  * Save PNG and Export use the Render Options image size.
+
+ -- librelifecode <librelifecode@users.noreply.github.com>  Tue, 08 Dec 2026 21:15:00 +0000
+
+mirador-3d (1.0.0~beta2) unstable; urgency=medium
+
+  * Render Options dialog and Render to File.
+
+ -- librelifecode <librelifecode@users.noreply.github.com>  Tue, 08 Dec 2026 21:07:00 +0000
+
+mirador-3d (1.0.0~beta1) unstable; urgency=medium
+
+  * First public beta.
+
+ -- librelifecode <librelifecode@users.noreply.github.com>  Tue, 08 Dec 2026 20:59:00 +0000

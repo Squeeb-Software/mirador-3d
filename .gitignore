@@ -1,3 +1,7 @@
-build/
+# build output
+/build/
 /mirador
 *.o
+*.deb
+# APT repository staged by packaging/apt-repo.sh
+/public/

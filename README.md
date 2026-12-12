@@ -8,7 +8,27 @@ resolves the image from fat pixels down to anti-aliased detail.
 
 ![Mirador 3D](docs/screenshot.png)
 
-## Build and run (Debian 13 "trixie")
+## Install (Debian 13 "trixie" or newer, amd64 and arm64)
+
+Add the APT repository once, and updates arrive with `sudo apt upgrade`:
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://librelifecode.github.io/mirador-3d/mirador-3d.gpg | sudo tee /etc/apt/keyrings/mirador-3d.gpg > /dev/null
+sudo curl -fsSLo /etc/apt/sources.list.d/mirador-3d.sources https://librelifecode.github.io/mirador-3d/mirador-3d.sources
+sudo apt update
+sudo apt install mirador-3d
+```
+
+Or download the `.deb` for your machine from the
+[latest release](https://github.com/librelifecode/mirador-3d/releases/latest) and install it
+with `sudo apt install ./mirador-3d_*.deb`.
+
+The package installs `/usr/bin/mirador`, a desktop menu entry and icon, a manual page
+(`man mirador`) and a file type so `.mir` scenes open in Mirador 3D. Its only library
+dependency beyond the C++ runtime is `libsdl3-0`.
+
+## Build from source
 
 ```bash
 sudo apt install build-essential pkg-config libsdl3-dev
@@ -16,17 +36,19 @@ make -j"$(nproc)"
 ./mirador
 ```
 
-### Install as a Debian package
+`make deb` builds `build/mirador-3d_<version>_<arch>.deb`; `sudo make install` installs
+to `/usr/local` instead.
 
-Prebuilt `.deb` files are attached to each [release](https://github.com/librelifecode/mirador-3d/releases). To build one yourself:
+## Releases
 
-```bash
-make deb
-sudo apt install ./build/mirador-3d_1.0.0~beta3_amd64.deb
-```
-
-This installs `/usr/bin/mirador`, a desktop menu entry and an icon. The only runtime
-dependency is `libsdl3-0`. `sudo make install` (prefix `/usr/local`) also works.
+Every push is built and tested for amd64 and arm64 by
+[GitHub Actions](.github/workflows/debian.yml). To release, set `VERSION` in the
+`Makefile`, add an entry to `packaging/changelog`, commit, and push a matching tag
+(`1.2.0` → `v1.2.0`, `1.2.0~beta1` → `v1.2.0-beta1`). The workflow attaches the packages
+to a GitHub release and, for non-prerelease versions, republishes the signed APT
+repository on GitHub Pages with [`packaging/apt-repo.sh`](packaging/apt-repo.sh). The
+signing key is the `APT_SIGNING_KEY` repository secret; its public half is
+[`packaging/mirador-3d-archive-keyring.asc`](packaging/mirador-3d-archive-keyring.asc).
 
 ## Using it
 

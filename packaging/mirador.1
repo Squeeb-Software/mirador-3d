@@ -1,0 +1,81 @@
+.TH MIRADOR 1 "December 2026" "Mirador 3D 1.0.0" "User Commands"
+.SH NAME
+mirador \- fractal landscape studio and raytracer
+.SH SYNOPSIS
+.B mirador
+.RI [ SCENE.mir ]
+.br
+.B mirador \-\-render
+.IR SCENE.mir | demo
+.I OUT.png
+.RI [ WIDTH " " HEIGHT ]
+.br
+.B mirador \-\-icon
+.I OUT.png
+.RI [ SIZE ]
+.br
+.B mirador
+.RB [ \-\-version | \-\-help ]
+.SH DESCRIPTION
+.B Mirador 3D
+is a 3D landscape studio. Build worlds from infinite water, ground and cloud
+planes, eroded fractal terrains, stones and primitives, dress them with
+procedural materials, set the sky, sun, haze and fog, and watch the
+multithreaded raytracer resolve the image progressively.
+.PP
+Started without options, it opens the studio window. If a scene file is
+given, it is opened at start-up. Scenes are saved as
+.I .mir
+text files.
+.SH OPTIONS
+.TP
+.BI \-\-render " SCENE.mir" | "demo OUT.png " "\fR[\fPWIDTH HEIGHT\fR]\fP"
+Render a scene (or the built-in demo scene) to a PNG file without opening a
+window. Without a size, the width, height and quality come from the scene's
+Render Options.
+.TP
+.BI \-\-icon " OUT.png " \fR[\fPSIZE\fR]\fP
+Render the application icon as a square PNG (default 256 pixels).
+.TP
+.BR \-v ", " \-\-version
+Print the version and licence and exit.
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.SH KEYS
+.TP
+.BR R " or " F5 " / " Esc
+Render / stop.
+.TP
+.BR Q " " W " " E
+Move, rotate and resize modes.
+.TP
+.BR M " " T " " A " " L
+Materials Lab, Terrain Editor, Attributes, Land on the surface below.
+.TP
+.BR 1 " " 2 " " 3 " " 4 " " Home
+Camera, top, front and side views; reset the view.
+.TP
+.BR Ctrl+Z " " Ctrl+Y " " Ctrl+D " " Del
+Undo, redo, duplicate, delete.
+.TP
+.BR Ctrl+N " " Ctrl+O " " Ctrl+S " " Ctrl+E
+New, open, save, save PNG.
+.TP
+.BR O " / " Ctrl+R
+Render Options / render to file.
+.TP
+.BR F1 " / " K
+Help overlay / keyboard shortcut menu.
+.SH EXAMPLES
+.nf
+mirador \-\-render demo out.png 1920 1080
+mirador ~/landscape.mir
+.fi
+.SH BUGS
+Report bugs at <https://github.com/librelifecode/mirador\-3d/issues>.
+.SH COPYRIGHT
+Copyright \(co 2026 librelifecode.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>.
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.

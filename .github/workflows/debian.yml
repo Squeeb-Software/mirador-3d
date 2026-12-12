@@ -1,0 +1,172 @@
+# Mirador 3D - build Debian packages, publish releases and the APT repository
+#
+#  * every push and pull request: build and test the .deb for amd64 and arm64
+#  * a tag vX.Y.Z (matching VERSION in the Makefile): also create the GitHub
+#    release with the .deb files attached, then rebuild the APT repository on
+#    GitHub Pages from every non-prerelease release
+#  * Run workflow (manual): rebuild and redeploy the APT repository only
+name: Debian packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build .deb (${{ matrix.arch }})
+    if: github.event_name != 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential pkg-config libsdl3-dev git ca-certificates file lintian
+
+      - uses: actions/checkout@v5
+
+      - name: Check that the tag matches the Makefile version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          want="v$(make -s version | tr '~' '-')"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Makefile VERSION (expected $want)"
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          eval "$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --export=sh)"
+          make -j"$(nproc)" deb
+
+      - name: Smoke test
+        run: |
+          ./mirador --version
+          ./mirador --render examples/demo.mir /tmp/demo.png 320 180
+          file /tmp/demo.png | grep -q 'PNG image data, 320 x 180'
+
+      - name: Lintian
+        continue-on-error: true
+        run: lintian --info --display-info --fail-on error build/*.deb
+
+      - name: Install the package
+        run: |
+          apt-get install -y ./build/mirador-3d_*.deb
+          mirador --version
+          dpkg -L mirador-3d
+          apt-get remove -y mirador-3d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: build/mirador-3d_*.deb
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      # GitHub Pages address of this repository, e.g. https://owner.github.io/repo/
+      PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(make -s version)"
+          cd dist && sha256sum *.deb > SHA256SUMS && cd ..
+          {
+            # this version's entry from the Debian changelog
+            awk -v v="mirador-3d ($version)" 'index($0, v) == 1 { on = 1; next } on && /^ -- / { exit } on' packaging/changelog \
+              | sed -e 's/^  \* /* /' -e 's/^    /  /' -e '/^$/d'
+            echo
+            echo "### Install"
+            echo
+            echo "Add the APT repository to get updates with the rest of your system: see ${PAGES_URL}"
+            echo
+            echo "Or download the \`.deb\` for your architecture below and run \`sudo apt install ./mirador-3d_*.deb\`."
+          } > notes.md
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre=--latest ;; esac
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* $pre \
+              --title "Mirador 3D $(echo "$version" | sed 's/~/ /')" --notes-file notes.md
+          fi
+
+  pages:
+    name: APT repository on GitHub Pages
+    needs: [build, release]
+    if: >-
+      always() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Download the packages of every release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p debs
+          gh release list --limit 200 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' |
+          while read -r tag; do
+            echo "Release $tag"
+            gh release download "$tag" --pattern 'mirador-3d_*.deb' --dir "debs/$tag" || true
+          done
+          ls -lR debs
+
+      - name: Build the APT repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          REQUIRE_SIGNING: '1'
+          REPO_URL: ${{ steps.pages.outputs.base_url }}
+        run: packaging/apt-repo.sh debs public
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
