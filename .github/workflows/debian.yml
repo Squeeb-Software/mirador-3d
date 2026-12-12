@@ -38,7 +38,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential pkg-config libsdl3-dev git ca-certificates file lintian
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Check that the tag matches the Makefile version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -71,7 +71,7 @@ jobs:
           dpkg -L mirador-3d
           apt-get remove -y mirador-3d
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb-${{ matrix.arch }}
           path: build/mirador-3d_*.deb
@@ -88,9 +88,9 @@ jobs:
       # GitHub Pages address of this repository, e.g. https://owner.github.io/repo/
       PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: deb-*
           path: dist
@@ -140,10 +140,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Download the packages of every release
         env:
@@ -164,9 +164,9 @@ jobs:
           REPO_URL: ${{ steps.pages.outputs.base_url }}
         run: packaging/apt-repo.sh debs public
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: public
 
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
