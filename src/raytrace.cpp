@@ -485,7 +485,7 @@ struct Surf {
     V3 albedo, n, emit;
 };
 
-static Surf evalMaterial(const Object& ob, const V3& pObj, V3 N, float dist) {
+static Surf evalMaterial(const Object& ob, const V3& pObj, const V3& nObj, V3 N, float dist) {
     const Material& m = ob.mat;
     Surf s;
     s.n = N;
@@ -561,10 +561,56 @@ static Surf evalMaterial(const Object& ob, const V3& pObj, V3 N, float dist) {
             break;
         }
         case TX_WAVES: col = mix(m.c1, m.c2, 0.5f + 0.5f * fbm(q * 0.3f, 3)); break;
+        case TX_IMAGE: {
+            if (!m.image) {  // picture missing: a loud checker so it is noticed
+                V3 c = q * 2.f + V3(1e-3f);
+                int par = ((int)std::floor(c.x) + (int)std::floor(c.y) + (int)std::floor(c.z)) & 1;
+                col = par ? V3(0.9f, 0.15f, 0.8f) : V3(0.15f, 0.15f, 0.15f);
+                break;
+            }
+            int mp = m.mapping;
+            if (mp == TM_AUTO) {
+                if (ob.type == OT_TERRAIN || ob.type == OT_DISC) mp = TM_TOP;
+                else if (ob.type == OT_SPHERE || ob.type == OT_STONE) mp = TM_SPHERE;
+                else if (ob.type == OT_CYLINDER || ob.type == OT_CONE || ob.type == OT_TORUS) mp = TM_CYLINDER;
+                else mp = TM_BOX;
+            }
+            const V3& p = pObj;
+            float u, v;
+            if (plane) {  // one repeat every 20 units at scale 1
+                u = p.x * 0.05f * m.texScale;
+                v = p.z * 0.05f * m.texScale;
+            } else {
+                switch (mp) {
+                    case TM_TOP: u = 0.5f + 0.5f * p.x; v = 0.5f + 0.5f * p.z; break;
+                    case TM_SPHERE: {
+                        float l = len(p);
+                        u = 0.5f + std::atan2(p.x, p.z) / (2.f * PI);
+                        v = l > 1e-6f ? std::acos(clampf(p.y / l, -1.f, 1.f)) / PI : 0.5f;
+                        break;
+                    }
+                    case TM_CYLINDER:
+                        u = 0.5f + std::atan2(p.x, p.z) / (2.f * PI);
+                        v = 0.5f - 0.5f * p.y;
+                        break;
+                    default: {  // box: project along the face's main axis, picture upright
+                        float ax = std::fabs(nObj.x), ay = std::fabs(nObj.y), az = std::fabs(nObj.z);
+                        if (ax >= ay && ax >= az) { u = 0.5f + 0.5f * (nObj.x > 0 ? -p.z : p.z); v = 0.5f - 0.5f * p.y; }
+                        else if (ay >= az) { u = 0.5f + 0.5f * p.x; v = 0.5f + 0.5f * (nObj.y > 0 ? p.z : -p.z); }
+                        else { u = 0.5f + 0.5f * (nObj.z > 0 ? p.x : -p.x); v = 0.5f - 0.5f * p.y; }
+                        break;
+                    }
+                }
+                u *= m.texScale;
+                v *= m.texScale;
+            }
+            col = m.image->sample(u, v);
+            break;
+        }
         default: break;
     }
     if (plane && m.tex != TX_SOLID && m.tex != TX_WAVES) {
-        V3 avg = (m.c1 + m.c2) * 0.5f;
+        V3 avg = (m.tex == TX_IMAGE && m.image) ? m.image->avg : (m.c1 + m.c2) * 0.5f;
         col = mix(col, avg, smooth(120.f, 900.f, dist) * 0.85f);
     }
     if (m.tex != TX_LAVA && m.emit > 0) s.emit = col * m.emit;
@@ -650,7 +696,7 @@ static V3 shade(const RScene& rs, const Ray& r, const Hit& h, int depth, float t
     V3 Ng = isInfinitePlane(ob.type) ? V3(0, 1, 0) : ob.xf.nToWorld(h.nObj);
     bool backface = dot(Ng, r.d) > 0;
     V3 N = backface ? -Ng : Ng;
-    Surf s = evalMaterial(ob, h.pObj, N, dist);
+    Surf s = evalMaterial(ob, h.pObj, h.nObj, N, dist);
     N = s.n;
     V3 V = -r.d;
     V3 Po = P + Ng * (backface ? -EPS : EPS);

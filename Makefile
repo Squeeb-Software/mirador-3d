@@ -1,6 +1,7 @@
 # Mirador 3D - build for Debian GNU/Linux
 # Copyright (C) 2026 librelifecode - SPDX-License-Identifier: GPL-3.0-or-later
-# Build deps:  sudo apt install build-essential pkg-config libsdl3-dev
+# Build deps:  sudo apt install build-essential pkg-config libsdl3-dev libsdl3-image-dev
+# (without libsdl3-image-dev it still builds, but can only import BMP textures)
 
 APP      := mirador
 VERSION  := 1.0.0
@@ -9,6 +10,12 @@ CXXFLAGS ?= -O2 -g0
 CXXFLAGS += -std=c++17 -pthread -Wall -Wextra -Wno-unused-parameter -fno-math-errno
 CPPFLAGS += $(shell pkg-config --cflags sdl3) -DMIRADOR_VERSION='"$(VERSION)"'
 LDLIBS   += $(shell pkg-config --libs sdl3) -pthread
+
+# SDL3_image adds PNG/JPG/WebP/... texture import (dpkg-shlibdeps picks up the runtime library)
+ifeq ($(shell pkg-config --exists sdl3-image && echo yes),yes)
+CPPFLAGS += $(shell pkg-config --cflags sdl3-image) -DHAVE_SDL_IMAGE
+LDLIBS   += $(shell pkg-config --libs sdl3-image)
+endif
 
 SRC := $(wildcard src/*.cpp)
 OBJ := $(patsubst src/%.cpp,build/obj/%.o,$(SRC))

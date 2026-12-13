@@ -25,13 +25,13 @@ Or download the `.deb` for your machine from the
 with `sudo apt install ./mirador-3d_*.deb`.
 
 The package installs `/usr/bin/mirador`, a desktop menu entry and icon, a manual page
-(`man mirador`) and a file type so `.mir` scenes open in Mirador 3D. Its only library
-dependency beyond the C++ runtime is `libsdl3-0`.
+(`man mirador`) and a file type so `.mir` scenes open in Mirador 3D. Its library
+dependencies beyond the C++ runtime are `libsdl3-0` and `libsdl3-image0`.
 
 ## Build from source
 
 ```bash
-sudo apt install build-essential pkg-config libsdl3-dev
+sudo apt install build-essential pkg-config libsdl3-dev libsdl3-image-dev
 make -j"$(nproc)"
 ./mirador
 ```
@@ -58,7 +58,8 @@ The screen is laid out like the classic tools:
   * **Create**: water, cloud and ground planes; terrain; stone; sphere, cube, cylinder,
     cone, pyramid, torus, disc; radial light. Also *Random World* and *Demo Scene*.
   * **Edit**: Materials Lab tile, Move / Rotate / Resize modes, Attributes, Terrain Editor,
-    Land (drop onto the surface below), Duplicate, Delete, Randomize, Undo/Redo.
+    Land (drop onto the surface below), Duplicate, Delete, Randomize, Undo/Redo, and
+    **X- X+ Y- Y+ Z- Z+** buttons that turn the selection 15° around each axis.
   * **Sky & Fog**: eight sky presets, color swatches, the sun ball, and thumbwheels for
     haze, fog, fog height, ambient, cloud cover, cloud height, sun power and stars.
     Night skies get a moon opposite the sun.
@@ -81,6 +82,7 @@ The screen is laid out like the classic tools:
 | Orbit · pan · zoom | Right drag · middle drag · wheel |
 | Render / stop | `R` or `F5` / `Esc` |
 | Move / Rotate / Resize mode | `Q` `W` `E` |
+| Turn left / right 15° (Shift: 1°) | `[` `]` |
 | Materials Lab · Terrain Editor · Attributes · Land | `M` `T` `A` `L` |
 | Views | `1` camera, `2` top, `3` front, `4` side, `Home` reset |
 | Undo · redo · duplicate · delete | `Ctrl+Z` · `Ctrl+Y` · `Ctrl+D` · `Del` |
@@ -126,6 +128,19 @@ Invert, Edge Fade, Add Noise and Normalize. Paint on the height map with the lef
 raise land and the right button to lower it. You can set the grid to 64–512 and change the
 terrain's height. A raytraced preview updates as you work; drag it to spin it.
 
+### Rotating objects
+
+Select an object and press `W` (or click **Rotate** on the Edit palette). Three rings appear
+around it: **red** turns it around the X axis, **green** around the vertical Y axis and **blue**
+around the Z axis. Drag a ring to turn the object around just that axis; hold `Ctrl` to snap
+to 15° steps. The angle is shown next to the mouse while you drag. Dragging the object itself
+still spins it freely.
+
+For exact steps, use the **X- X+ Y- Y+ Z- Z+** buttons on the Edit palette (15° each), the `[`
+and `]` keys (turn left/right; hold Shift for 1°), or type angles in **Attributes** (`A`).
+
+![Rotation rings](docs/rotate-rings.png)
+
 ### Materials
 
 There are 16 presets (Chrome, Gold Leaf, Glass, Ocean Water, Alpine Terrain, Red Canyon,
@@ -134,6 +149,16 @@ Alien Glow, Terracotta, Meadow Ground). Each uses one of 10 procedural textures 
 strata, marble, granite, altitude snow-line, wood, checker, mottled, lava, waves) and has
 diffuse, ambient, specular, shininess, metallic, reflection, transparency, refraction,
 bump and glow settings.
+
+**Imported pictures**: in the Materials Lab, click **Import Image...** and pick a PNG, JPG,
+WebP, BMP, TGA, GIF or TIFF file. Choose how it wraps onto the object: **Auto** (from the
+object's shape), **Box** (from six sides), **Top** (straight down, good for terrain), **Ball**
+(like a globe) or **Tube** (around the sides). **Texture Scale** sets how many times the
+picture repeats; on water and ground planes it repeats every 20 units. Pictures larger than
+4096 pixels are scaled down. Scenes save the picture's file path, so keep the picture with the
+scene: if it has moved, Mirador also looks for it in the scene's folder.
+
+![Imported picture](docs/imported-texture.png)
 
 ## Command line
 

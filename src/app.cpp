@@ -23,6 +23,7 @@
 #include "noise.h"
 #include "png.h"
 #include "raytrace.h"
+#include "texture.h"
 
 static const int SW = 1280, SH = 800;
 static const int VX = 162, VY = 108, VW = 1110, VH = 656;
@@ -188,6 +189,10 @@ public:
 
     int palette = 0, editMode = 0;
     int lastAA = 1;
+    // rotation rings (Rotate mode): 0 X, 1 Y, 2 Z
+    int ringHover = -1, ringActive = -1;
+    float ringPhi = 0, ringTotal = 0;
+    M3 ringR0 = M3::ident();
     bool wireOver = false, ghost = false, showHelp = false, keysMenu = false, running = true;
     UIState ui;
     std::vector<Img> icons, matThumbs, skyThumbs;
@@ -649,6 +654,111 @@ public:
         return -1;
     }
 
+    static bool canRotate(const Object& o) { return !isInfinitePlane(o.type) && o.type != OT_LIGHT; }
+    // turn the selection about a world axis (0 X, 1 Y, 2 Z)
+    void rotateSel(int axis, float deg) {
+        if (!hasSel() || !canRotate(scene.objs[sel])) { setStatus("Select an object that can rotate first"); return; }
+        pushUndo();
+        Object& o = scene.objs[sel];
+        o.rot = matToEuler(axisRot(axis, deg) * eulerRot(o.rot));
+        o.update();
+        dirty();
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "Turned %+.0f deg around %c", deg, "XYZ"[axis]);
+        setStatus(buf);
+    }
+    V3 ringPoint(int axis, const V3& c, float r, float phi) const {
+        static const V3 U[3] = {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}, Vv[3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
+        return c + (U[axis] * std::cos(phi) + Vv[axis] * std::sin(phi)) * r;
+    }
+    float ringRadius(const Object& o) const { return std::max(0.6f, 0.5f * len(o.bbHi - o.bbLo) * 0.9f); }
+    // project a world point to screen pixels; false if behind the camera
+    bool toScreen(const Camera& c, const V3& p, float& sx, float& sy, float* depth = nullptr) const {
+        V3 cp = c.toCam(p);
+        if (!c.isOrtho() && cp.z < 0.2f) return false;
+        c.camToScreen(cp, VW, VH, sx, sy);
+        sx += VX; sy += VY;
+        if (depth) *depth = cp.z;
+        return true;
+    }
+    void drawRotateRings() {
+        ringHover = -1;
+        if (!hasSel() || editMode != 1 || !canRotate(scene.objs[sel])) { ringActive = -1; return; }
+        const Object& o = scene.objs[sel];
+        Camera c = cam();
+        float r = ringRadius(o), cz = 0, csx, csy;
+        if (!toScreen(c, o.pos, csx, csy, &cz)) return;
+        static const uint32_t col[3] = {RGB(235, 84, 70), RGB(110, 212, 90), RGB(92, 152, 245)};
+        const int N = 72;
+        float best = 7.f;  // pick distance in pixels
+        int bestAxis = -1;
+        float bestPhi = 0;
+        for (int a = 0; a < 3; a++) {
+            float px = 0, py = 0, pz = 0;
+            bool pok = false;
+            for (int i = 0; i <= N; i++) {
+                float phi = i * 2 * PI / N, x, y, z;
+                bool ok = toScreen(c, ringPoint(a, o.pos, r, phi), x, y, &z);
+                if (ok && pok) {
+                    bool hot = a == ringActive || (ringActive < 0 && a == ringHover);
+                    float alpha = (z + pz) * 0.5f > cz ? 0.4f : 0.95f;  // back half fainter
+                    // two offset lines give a ~2 px stroke that stands out from the wireframe
+                    float sl = std::max(1e-3f, std::hypot(x - px, y - py));
+                    float nx = -(y - py) / sl * 0.7f, ny = (x - px) / sl * 0.7f;
+                    g.line(px + nx, py + ny, x + nx, y + ny, hot ? C::HI : col[a], alpha);
+                    g.line(px - nx, py - ny, x - nx, y - ny, hot ? C::HI : col[a], alpha);
+                    // distance from the mouse to this segment
+                    float vx = x - px, vy = y - py, wx = ui.mx - px, wy = ui.my - py;
+                    float t = clampf((wx * vx + wy * vy) / std::max(1e-4f, vx * vx + vy * vy), 0.f, 1.f);
+                    float d = std::hypot(wx - vx * t, wy - vy * t);
+                    if (d < best) { best = d; bestAxis = a; bestPhi = (i - 1 + t) * 2 * PI / N; }
+                }
+                px = x; py = y; pz = z; pok = ok;
+            }
+        }
+        if (ui.enabled && ui.in(VX, VY, VW, VH) && ringActive < 0 && (ui.active == 0 || ui.active == ID("viewport"))) {
+            ringHover = bestAxis;
+            ringPhi = bestPhi;
+        }
+        if (ringHover >= 0) {
+            static const char* hh[3] = {"Drag the red ring to tilt around the X axis. Hold Ctrl to snap to 15 deg.",
+                                        "Drag the green ring to turn around the vertical Y axis. Hold Ctrl to snap to 15 deg.",
+                                        "Drag the blue ring to roll around the Z axis. Hold Ctrl to snap to 15 deg."};
+            ui.hint = hh[ringHover];
+        }
+        if (ringActive >= 0) {
+            float deg = ringTotal * 57.29578f;
+            if (SDL_GetModState() & SDL_KMOD_CTRL) deg = std::round(deg / 15.f) * 15.f;
+            char buf[48];
+            std::snprintf(buf, sizeof buf, "%c %+.1f deg", "XYZ"[ringActive], deg);
+            g.textShadow(ui.mx + 14, ui.my + 10, buf, C::HI);
+        }
+    }
+    void dragRing(float dx, float dy) {
+        Object& o = scene.objs[sel];
+        Camera c = cam();
+        float r = ringRadius(o);
+        float phi = ringPhi + ringTotal;
+        V3 p = ringPoint(ringActive, o.pos, r, phi), p2 = ringPoint(ringActive, o.pos, r, phi + 0.01f);
+        float x0, y0, x1, y1, cx, cy;
+        float tx = 0, ty = 0;
+        if (toScreen(c, p, x0, y0) && toScreen(c, p2, x1, y1)) { tx = (x1 - x0) / 0.01f; ty = (y1 - y0) / 0.01f; }
+        float tl = std::hypot(tx, ty);
+        if (tl < 25.f && toScreen(c, o.pos, cx, cy)) {
+            // ring seen edge-on at this point: fall back to a direction perpendicular to the centre
+            float ex = x0 - cx, ey = y0 - cy, el = std::max(1.f, std::hypot(ex, ey));
+            if (tl < 1e-3f) { tx = -ey / el; ty = ex / el; }
+            else { tx /= tl; ty /= tl; }
+            tx *= 25.f; ty *= 25.f;
+            tl = 25.f;
+        }
+        ringTotal += (dx * tx + dy * ty) / (tl * tl);
+        float deg = ringTotal * 57.29578f;
+        if (SDL_GetModState() & SDL_KMOD_CTRL) deg = std::round(deg / 15.f) * 15.f;
+        o.rot = matToEuler(axisRot(ringActive, deg) * ringR0);
+        o.update();
+    }
+
     void applyDrag(float dx, float dy) {
         Object& o = scene.objs[sel];
         Camera c = cam();
@@ -984,7 +1094,7 @@ public:
         x += 76;
         const char* modes[3] = {"Move", "Rotate", "Resize"};
         const char* mh[3] = {"Move mode: drag objects across the ground. Shift+drag moves up/down (Q)",
-                             "Rotate mode: drag to spin objects. Shift+drag rolls (W)",
+                             "Rotate mode: drag the colored rings to turn around one axis, or drag the object to spin freely (W)",
                              "Resize mode: drag to scale objects. Shift+drag scales height only (E)"};
         for (int i = 0; i < 3; i++)
             if (pill(modes[i], x, PY + 5 + i * 23, 84, 20, editMode == i, mh[i])) editMode = i;
@@ -1004,6 +1114,23 @@ public:
         if (pill("Redo", x, PY + 28, 80, 20, false, "Redo (Ctrl+Y)", !redoS.empty())) redo();
         if (pill("Deselect", x, PY + 51, 80, 20, false, "Clear the selection", has)) sel = -1;
         x += 92;
+        {
+            bool rot = has && canRotate(*o);
+            static const char* ax[3] = {"X", "Y", "Z"};
+            static const char* hm[3] = {"Tilt back 15 deg around the X axis", "Turn left 15 deg around the vertical Y axis",
+                                        "Roll left 15 deg around the Z axis"};
+            static const char* hp[3] = {"Tilt forward 15 deg around the X axis", "Turn right 15 deg around the vertical Y axis",
+                                        "Roll right 15 deg around the Z axis"};
+            for (int a = 0; a < 3; a++) {
+                float yy = PY + 5 + a * 23;
+                char lm[8], lp[8];
+                std::snprintf(lm, sizeof lm, "%s-", ax[a]);
+                std::snprintf(lp, sizeof lp, "%s+", ax[a]);
+                if (pill(lm, x, yy, 40, 20, false, hm[a], rot)) rotateSel(a, -15);
+                if (pill(lp, x + 44, yy, 40, 20, false, hp[a], rot)) rotateSel(a, 15);
+            }
+            x += 96;
+        }
         float w = PX + PW - 10 - x;
         g.inset((int)x, PY + 6, (int)w, 62, RGB(26, 25, 24));
         if (pill("<", x + 4, PY + 10, 22, 18, false, "Select previous object (Shift+Tab)")) cycleSel(-1);
@@ -1014,7 +1141,7 @@ public:
             char buf[160];
             std::snprintf(buf, sizeof buf, "Pos  %7.2f %7.2f %7.2f", o->pos.x, o->pos.y, o->pos.z);
             g.text(x + 10, PY + 34, buf, C::TEXT);
-            std::snprintf(buf, sizeof buf, "Rot  %7.1f %7.1f %7.1f   Size %6.2f %6.2f %6.2f", o->rot.x, o->rot.y,
+            std::snprintf(buf, sizeof buf, "Rot  %6.1f %6.1f %6.1f  Size %5.2f %5.2f %5.2f", o->rot.x, o->rot.y,
                           o->rot.z, o->scl.x, o->scl.y, o->scl.z);
             g.text(x + 10, PY + 48, buf, C::TEXT);
         } else {
@@ -1267,6 +1394,8 @@ public:
         if (rendering && !stale && !wireOver) showWire = false;
         if (showWire) drawWireframe();
         drawOutputFrame();
+        if (showWire) drawRotateRings();
+        else { ringHover = -1; ringActive = -1; }
         g.noclip();
         g.bevel(VX - 2, VY - 2, VW + 4, VH + 4, RGB(16, 15, 14), RGB(150, 146, 138), 2);
         const char* vn[4] = {"CAMERA VIEW", "TOP VIEW", "FRONT VIEW", "SIDE VIEW"};
@@ -1297,7 +1426,13 @@ public:
         if (overV && ui.active == 0 && (ui.pressed[1] || ui.pressed[2] || ui.pressed[3])) {
             ui.active = vid;
             vpButton = ui.pressed[1] ? 1 : (ui.pressed[3] ? 3 : 2);
-            if (vpButton == 1) {
+            if (vpButton == 1 && ringHover >= 0 && hasSel()) {
+                ringActive = ringHover;
+                ringTotal = 0;
+                ringR0 = eulerRot(scene.objs[sel].rot);
+                pushUndo();
+                vpDrag = false;
+            } else if (vpButton == 1) {
                 int p = pick(ui.mx - VX, ui.my - VY);
                 sel = p;
                 dragUndo = false;
@@ -1308,13 +1443,23 @@ public:
         if (ui.active == vid) {
             float dx = ui.mx - ui.pmx, dy = ui.my - ui.pmy;
             if (dx != 0 || dy != 0) {
-                if (vpButton == 1 && vpDrag && hasSel()) {
+                if (vpButton == 1 && ringActive >= 0 && hasSel()) {
+                    dragRing(dx, dy);
+                    dirty();
+                } else if (vpButton == 1 && vpDrag && hasSel()) {
                     if (!dragUndo) { pushUndo(); dragUndo = true; }
                     applyDrag(dx, dy);
                     dirty();
                 } else if (vpButton == 3) orbit(dx, dy);
                 else if (vpButton == 2) pan(dx, dy);
             }
+        }
+        if (ringActive >= 0 && !ui.down[1]) {
+            char buf[64];
+            const V3& r = scene.objs[sel].rot;
+            std::snprintf(buf, sizeof buf, "Rotation %.1f %.1f %.1f", r.x, r.y, r.z);
+            setStatus(buf);
+            ringActive = -1;
         }
         if (overV) {
             if (ui.wheel != 0) zoom(ui.wheel);
@@ -1356,6 +1501,7 @@ public:
             {"Terrain Editor", "T", SDLK_T, N, 0},
             {"Attributes", "A", SDLK_A, N, 0},
             {"Land on surface", "L", SDLK_L, N, 0},
+            {"Turn left / right 15 deg", "[  ]", SDLK_UNKNOWN, N, 0},
             {nullptr, nullptr, 0, N, 0},
             {"RENDER", nullptr, 0, N, 0},
             {"Render / stop", "R  F5", SDLK_R, N, 0},
@@ -1594,7 +1740,8 @@ public:
         g.inset(x + 50, y + 266, 160, 18, C::DARK);
         g.textCenter(x + 130, y + 271, std::string("Texture: ") + texTypeName(dMat.tex), C::HI);
         if (wheel("Texture Scale", x + 20, y + 292, 220, &dMat.texScale, 0.05f, cloud ? 200.f : 10.f,
-                  "Size of the texture pattern (bigger = finer detail)"))
+                  dMat.tex == TX_IMAGE ? "How many times the picture repeats (bigger = smaller picture)"
+                                       : "Size of the texture pattern (bigger = finer detail)"))
             dMatRev++;
         const char* ca = "Color A", *cb = "Color B", *cc = "Color C";
         const char *ha = "Main color", *hb = "Second color", *hc = "Third color";
@@ -1602,10 +1749,31 @@ public:
         if (dMat.tex == TX_LAVA) { hc = "Glowing lava color"; }
         if (cloud) { ha = "Cloud color"; hb = "Cloud shadow color"; }
         auto mc = [this] { dMatRev++; };
-        swatch(ca, x + 20, y + 330, 220, 20, &dMat.c1, mc, ha);
-        swatch(cb, x + 20, y + 356, 220, 20, &dMat.c2, mc, hb);
-        swatch(cc, x + 20, y + 382, 220, 20, &dMat.c3, mc, hc);
-        g.text(x + 20, y + 414, "Tip: pick a preset, then tune it.", C::DIM);
+        if (dMat.tex == TX_IMAGE) {
+            g.inset(x + 20, y + 330, 220, 20, C::DARK);
+            std::string fn = dMat.image ? baseOf(dMat.imagePath) : dMat.imagePath.empty() ? "No picture yet" : "Missing: " + baseOf(dMat.imagePath);
+            if (fn.size() > 26) fn = fn.substr(0, 12) + ".." + fn.substr(fn.size() - 12);
+            g.text(x + 26, y + 336, fn, dMat.image ? C::TEXT : C::HI);
+            if (dMat.image) {
+                char dim[48];
+                std::snprintf(dim, sizeof dim, "%d x %d pixels", dMat.image->w, dMat.image->h);
+                g.text(x + 20, y + 357, dim, C::DIM);
+            }
+            static const char* mh[TM_COUNT] = {"Wrap: pick automatically from the object's shape",
+                                               "Wrap: project from six sides (cubes, pyramids)",
+                                               "Wrap: project straight down (terrain, discs)",
+                                               "Wrap: around like a globe (spheres, stones)",
+                                               "Wrap: around the sides (cylinders, cones, tori)"};
+            for (int i = 0; i < TM_COUNT; i++)
+                if (pill(texMapName(i), x + 20 + i * 44, y + 382, 42, 20, dMat.mapping == i, mh[i])) { dMat.mapping = i; dMatRev++; }
+        } else {
+            swatch(ca, x + 20, y + 330, 220, 20, &dMat.c1, mc, ha);
+            swatch(cb, x + 20, y + 356, 220, 20, &dMat.c2, mc, hb);
+            swatch(cc, x + 20, y + 382, 220, 20, &dMat.c3, mc, hc);
+        }
+        if (pill("Import Image...", x + 20, y + 410, 220, 22, dMat.tex == TX_IMAGE,
+                 "Use a picture from your computer (PNG, JPG, WebP, BMP...) as this surface"))
+            openDialog(5);
 
         // presets
         g.textShadow(x + 262, y + 36, "PRESETS", C::DIM);
@@ -1950,7 +2118,9 @@ public:
         static const SDL_DialogFileFilter pngF[] = {{"PNG image", "png"}};
         FileReq* rq = new FileReq{this, op};
         std::string home = homeDir();
+        static const SDL_DialogFileFilter imgF[] = {{"Pictures", texImagePatterns()}};
         if (op == 1) SDL_ShowOpenFileDialog(fileCb, rq, win, sceneF, 1, home.c_str(), false);
+        else if (op == 5) SDL_ShowOpenFileDialog(fileCb, rq, win, imgF, 1, home.c_str(), false);
         else if (op == 2) SDL_ShowSaveFileDialog(fileCb, rq, win, sceneF, 1, scenePath.empty() ? (home + "/landscape.mir").c_str() : scenePath.c_str());
         else {
             char buf[64];
@@ -1962,6 +2132,14 @@ public:
         const char* h = std::getenv("HOME");
         return h ? h : ".";
     }
+    static std::string dirOf(const std::string& p) {
+        size_t k = p.find_last_of('/');
+        return k == std::string::npos ? std::string(".") : p.substr(0, k);
+    }
+    static std::string baseOf(const std::string& p) {
+        size_t k = p.find_last_of('/');
+        return k == std::string::npos ? p : p.substr(k + 1);
+    }
     static std::string withExt(std::string p, const char* ext) {
         std::string e = std::string(".") + ext;
         if (p.size() < e.size() || p.compare(p.size() - e.size(), e.size(), e) != 0) p += e;
@@ -1972,17 +2150,38 @@ public:
             Scene s;
             std::string err;
             if (loadScene(s, path, err)) {
+                std::vector<std::string> missing;
+                resolveTextures(s, dirOf(path), missing);
                 pushUndo();
                 scene = s;
                 sel = -1;
                 scenePath = path;
                 dirty();
-                setStatus("Opened " + path);
+                if (missing.empty()) setStatus("Opened " + path);
+                else setStatus("Opened " + path + " - missing picture: " + missing[0] +
+                               (missing.size() > 1 ? " (+" + std::to_string(missing.size() - 1) + " more)" : ""));
             } else setStatus("Could not open: " + err);
         } else if (op == 2) {
             std::string p = withExt(path, "mir");
             if (saveScene(scene, p)) { scenePath = p; setStatus("Saved " + p); }
             else setStatus("Could not save " + p);
+        } else if (op == 5) {
+            std::string err;
+            auto img = loadTexImage(path, err);
+            if (!img) { setStatus("Could not import " + path + ": " + err); return; }
+            if (dlg != DLG_MAT) { setStatus("Open the Materials Lab first, then import a picture"); return; }
+            if (dMat.tex != TX_IMAGE) {
+                Material plain;  // e.g. Chrome or Glass would hide the picture
+                dMat.diffuse = plain.diffuse; dMat.ambient = plain.ambient; dMat.specular = plain.specular;
+                dMat.shininess = plain.shininess; dMat.metallic = 0; dMat.reflect = 0; dMat.transp = 0;
+                dMat.emit = 0; dMat.bump = 0; dMat.texScale = 1;
+            }
+            dMat.tex = TX_IMAGE;
+            dMat.image = img;
+            dMat.imagePath = path;
+            dMat.name = "Image " + baseOf(path);
+            dMatRev++;
+            setStatus("Imported " + baseOf(path) + " (" + std::to_string(img->w) + " x " + std::to_string(img->h) + ")");
         } else if (op == 3 || op == 4) {
             // PNGs are always saved at the image size from Render Options. If the finished viewport
             // render already is that image, write it straight away; otherwise render it at that size.
@@ -2007,6 +2206,7 @@ public:
                 // no file chooser available: fall back to fixed files in the home folder
                 int op = -r.first;
                 std::string home = homeDir();
+                if (op == 5) { setStatus("No file chooser is available to pick a picture"); continue; }
                 if (op == 1) handleFile(1, home + "/landscape.mir");
                 else if (op == 2) handleFile(2, home + "/landscape.mir");
                 else {
@@ -2065,6 +2265,8 @@ public:
             case SDLK_SPACE: wireOver = !wireOver; break;
             case SDLK_G: ghost = !ghost; break;
             case SDLK_K: keysMenu = !keysMenu; break;
+            case SDLK_LEFTBRACKET: rotateSel(1, shift ? -1.f : -15.f); break;
+            case SDLK_RIGHTBRACKET: rotateSel(1, shift ? 1.f : 15.f); break;
             case SDLK_1: scene.cam.view = VIEW_CAMERA; dirty(); break;
             case SDLK_2: scene.cam.view = VIEW_TOP; dirty(); break;
             case SDLK_3: scene.cam.view = VIEW_FRONT; dirty(); break;
@@ -2098,6 +2300,14 @@ public:
         ui.dbl = false;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (!testDir.empty()) {  // self-test: a real mouse or keyboard over the window must not interfere
+                bool realInput = (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which != INJ_ID) ||
+                                 ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                                  e.button.which != INJ_ID) ||
+                                 e.type == SDL_EVENT_MOUSE_WHEEL || e.type == SDL_EVENT_TEXT_INPUT ||
+                                 ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.which != INJ_ID);
+                if (realInput) continue;
+            }
             SDL_ConvertEventToRenderCoordinates(ren, &e);
             switch (e.type) {
                 case SDL_EVENT_QUIT: running = false; break;
@@ -2315,9 +2525,12 @@ public:
     int testWait = 0, testFails = 0, testPass = 0;
     std::string testDir;
     void toWin(float lx, float ly, float& wx, float& wy) { SDL_RenderCoordinatesToWindow(ren, lx, ly, &wx, &wy); }
+    // device id stamped on synthetic self-test input, so real mouse/keyboard input can be ignored
+    static constexpr Uint32 INJ_ID = 0x4D495244u;
     void injMove(float x, float y) {
         SDL_Event e{};
         e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.which = INJ_ID;
         e.motion.windowID = SDL_GetWindowID(win);
         toWin(x, y, e.motion.x, e.motion.y);
         SDL_PushEvent(&e);
@@ -2325,6 +2538,7 @@ public:
     void injButton(int b, bool down, float x, float y) {
         SDL_Event e{};
         e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.which = INJ_ID;
         e.button.windowID = SDL_GetWindowID(win);
         e.button.button = (Uint8)b;
         e.button.down = down;
@@ -2335,6 +2549,7 @@ public:
     void injKey(SDL_Keycode k, SDL_Keymod m = 0) {
         SDL_Event e{};
         e.type = SDL_EVENT_KEY_DOWN;
+        e.key.which = INJ_ID;
         e.key.windowID = SDL_GetWindowID(win);
         e.key.key = k;
         e.key.mod = m;
@@ -2466,6 +2681,96 @@ public:
             injKey(SDLK_2);
         }});
         T.push_back({3, [&] { check(scene.cam.view == VIEW_TOP, "Key 2 switches to the top view"); injKey(SDLK_1); }});
+        // rotation rings and keys
+        static float rx, ry, tdx, tdy, rotY0;
+        static size_t undo0;
+        static int ringTry;
+        auto aimRing = [this](float phi) {
+            const Object& o = scene.objs[sel];
+            Camera c = cam();
+            float x2, y2;
+            toScreen(c, ringPoint(1, o.pos, ringRadius(o), phi), rx, ry);
+            toScreen(c, ringPoint(1, o.pos, ringRadius(o), phi + 0.05f), x2, y2);
+            float l = std::max(1e-3f, std::hypot(x2 - rx, y2 - ry));
+            tdx = (x2 - rx) / l * 4.f; tdy = (y2 - ry) / l * 4.f;
+            injMove(rx, ry);
+        };
+        T.push_back({3, [&] {
+            sel = -1;
+            for (size_t i = 0; i < scene.objs.size(); i++)
+                if (canRotate(scene.objs[i])) { sel = (int)i; break; }
+            if (hasSel()) { scene.objs[sel].rot = V3(0); scene.objs[sel].update(); }
+            editMode = 1;
+            ringTry = 0;
+        }});
+        T.push_back({2, [&, aimRing] { if (hasSel()) aimRing(0.8f); }});
+        T.push_back({1, [&, aimRing] {
+            // try other points on the ring if this one is crossed by another ring on screen
+            if (hasSel() && ringHover != 1 && ++ringTry < 9) { aimRing(0.8f + ringTry * 0.7f); testIdx--; return; }
+            check(ringHover == 1, "Rotate mode: hovering the green ring picks the Y axis");
+            undo0 = undoS.size();
+            injButton(1, true, rx, ry);
+        }});
+        for (int i = 1; i <= 4; i++) T.push_back({1, [&, i] { injMove(rx + tdx * i, ry + tdy * i); }});
+        T.push_back({1, [&] { injButton(1, false, rx + tdx * 4, ry + tdy * 4); }});
+        T.push_back({2, [&] {
+            const V3 r = hasSel() ? scene.objs[sel].rot : V3(0);
+            check(hasSel() && std::fabs(r.y) > 2.f && std::fabs(r.x) < 0.5f && std::fabs(r.z) < 0.5f && undoS.size() == undo0 + 1,
+                  "Dragging the green ring turns the object around Y only");
+            rotY0 = r.y;
+            injKey(SDLK_RIGHTBRACKET);
+        }});
+        T.push_back({2, [&] {
+            float d = std::fmod(scene.objs[sel].rot.y - rotY0 + 540.f, 360.f) - 180.f;
+            check(std::fabs(d - 15.f) < 0.01f, "] turns the selection 15 deg");
+            editMode = 0;
+        }});
+        // imported picture textures (BMP works with or without SDL3_image)
+        static std::string texPath;
+        T.push_back({2, [&] {
+            std::string dir = testDir + "/tex dir_1";  // a space and an underscore, to test path saving
+            SDL_CreateDirectory(dir.c_str());
+            texPath = dir + "/red_blue.bmp";
+            SDL_Surface* sf = SDL_CreateSurface(64, 32, SDL_PIXELFORMAT_ARGB8888);
+            for (int y = 0; y < 32; y++)
+                for (int x = 0; x < 64; x++)
+                    ((uint32_t*)((uint8_t*)sf->pixels + y * sf->pitch))[x] = x < 32 ? 0xFFFF0000u : 0xFF0000FFu;
+            SDL_SaveBMP(sf, texPath.c_str());
+            SDL_DestroySurface(sf);
+            scene.objs.push_back(makeObject(OT_SPHERE, 4242));
+            sel = (int)scene.objs.size() - 1;
+            openMaterialLab();
+            handleFile(5, texPath);
+        }});
+        T.push_back({2, [&] {
+            check(dlg == DLG_MAT && dMat.tex == TX_IMAGE && dMat.image && dMat.image->w == 64 && dMat.image->h == 32,
+                  "Materials Lab: Import Image loads a picture");
+            closeDialog(true);
+        }});
+        T.push_back({2, [&] {
+            const Material& m = scene.objs[sel].mat;
+            auto px = renderNow(materialScene(m), 48, 48, false);
+            int red = 0, blue = 0;
+            for (uint32_t c : px) {
+                int r = (c >> 16) & 255, g2 = (c >> 8) & 255, b = c & 255;
+                if (r > 60 && r > 2 * b && r > 2 * g2) red++;
+                if (b > 60 && b > 2 * r && b > 2 * g2) blue++;
+            }
+            check(m.tex == TX_IMAGE && red > 30 && blue > 30, "The picture shows on the rendered object");
+            std::string f = testDir + "/textured.mir";
+            saveScene(scene, f);
+            Scene s2;
+            std::string err;
+            std::vector<std::string> missing;
+            bool ok = loadScene(s2, f, err);
+            if (ok) resolveTextures(s2, testDir, missing);
+            const Material* m2 = ok && !s2.objs.empty() ? &s2.objs.back().mat : nullptr;
+            check(m2 && m2->tex == TX_IMAGE && m2->imagePath == texPath && m2->image && missing.empty(),
+                  "Saved scenes keep the picture (path with space and underscore)");
+            scene.objs.pop_back();
+            sel = -1;
+            dirty();
+        }});
         T.push_back({3, [&] { injClick(SW - 6 - 5 * 66 - 72 + 30, 13); }});
         T.push_back({3, [&] {
             check(keysMenu, "Keys button opens the shortcut menu");
@@ -2555,7 +2860,8 @@ static void usage() {
 int main(int argc, char** argv) {
     std::string open, shot, selftestDir;
     int shotPalette = -1, shotDialog = 0, shotW = 0, shotH = 0;
-    bool shotRender = false, shotHelp = false, shotKeys = false;
+    bool shotRender = false, shotHelp = false, shotKeys = false, shotRotate = false;
+    std::string shotImage;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") { usage(); return 0; }
@@ -2572,6 +2878,12 @@ int main(int argc, char** argv) {
             std::string err;
             if (in == "demo") s = defaultScene();
             else if (!loadScene(s, in, err)) { std::fprintf(stderr, "Cannot load %s: %s\n", in.c_str(), err.c_str()); return 1; }
+            {
+                std::vector<std::string> missing;
+                size_t k = in.find_last_of('/');
+                resolveTextures(s, k == std::string::npos ? "." : in.substr(0, k), missing);
+                for (auto& m : missing) std::fprintf(stderr, "Warning: picture not found: %s\n", m.c_str());
+            }
             // size: command line, else the scene's Render Options
             if (i + 4 < argc) { s.render.width = std::atoi(argv[i + 3]); s.render.height = std::atoi(argv[i + 4]); }
             s.render.clampAll();
@@ -2597,6 +2909,8 @@ int main(int argc, char** argv) {
         if (a == "--shot-render") { shotRender = true; continue; }
         if (a == "--shot-help") { shotHelp = true; continue; }
         if (a == "--shot-keys") { shotKeys = true; continue; }
+        if (a == "--shot-rotate") { shotRotate = true; continue; }
+        if (a == "--shot-image" && i + 1 < argc) { shotImage = argv[++i]; continue; }
         if (a == "--shot-size" && i + 2 < argc) { shotW = std::atoi(argv[i + 1]); shotH = std::atoi(argv[i + 2]); i += 2; continue; }
         if (a == "--selftest" && i + 1 < argc) { selftestDir = argv[++i]; continue; }
         if (a[0] != '-') open = a;
@@ -2608,9 +2922,29 @@ int main(int argc, char** argv) {
         app->shotPath = shot;
         app->shotFrames = 20;
         if (shotPalette >= 0) app->palette = shotPalette;
+        if (!shotImage.empty()) {  // put a picture on the sphere and the pyramid
+            std::string err;
+            auto img = loadTexImage(shotImage, err);
+            if (!img) std::fprintf(stderr, "Cannot load %s: %s\n", shotImage.c_str(), err.c_str());
+            for (auto& o : app->scene.objs)
+                if (img && (o.type == OT_SPHERE || o.type == OT_PYRAMID)) {
+                    o.mat.tex = TX_IMAGE;
+                    o.mat.image = img;
+                    o.mat.imagePath = shotImage;
+                    Material plain;
+                    plain.tex = TX_IMAGE; plain.image = img; plain.imagePath = shotImage; plain.name = "Image";
+                    o.mat = plain;
+                }
+        }
         if (shotRender) { app->startRender(); app->shotWaitRender = true; }
         app->showHelp = shotHelp;
         app->keysMenu = shotKeys;
+        if (shotRotate) {
+            for (size_t i = 0; i < app->scene.objs.size(); i++)
+                if (app->scene.objs[i].type == OT_PYRAMID) { app->sel = (int)i; break; }
+            app->editMode = 1;
+            app->palette = 1;
+        }
         if (shotW > 0 && shotH > 0) { app->scene.render.width = shotW; app->scene.render.height = shotH; app->scene.render.clampAll(); }
         if (shotDialog == 4) app->openRenderOptions();
         else if (shotDialog) {

@@ -106,6 +106,26 @@ inline M3 rotZ(float d) {
     M3 r = M3::ident(); r.m[0][0] = c; r.m[0][1] = -s; r.m[1][0] = s; r.m[1][1] = c; return r;
 }
 inline M3 eulerRot(const V3& d) { return rotY(d.y) * rotX(d.x) * rotZ(d.z); }
+inline M3 axisRot(int axis, float d) { return axis == 0 ? rotX(d) : axis == 1 ? rotY(d) : rotZ(d); }
+// Inverse of eulerRot: degrees (x, y, z) with R = Ry(y) * Rx(x) * Rz(z)
+inline V3 matToEuler(const M3& R) {
+    auto deg = [](float r) { return r * 57.29577951f; };
+    float sx = -R.m[1][2];
+    sx = sx < -1.f ? -1.f : (sx > 1.f ? 1.f : sx);
+    float x = std::asin(sx), y, z;
+    if (std::fabs(sx) < 0.99999f) {
+        y = std::atan2(R.m[0][2], R.m[2][2]);
+        z = std::atan2(R.m[1][0], R.m[1][1]);
+    } else {  // gimbal lock: fold all of the remaining turn into y
+        y = std::atan2(-R.m[2][0], R.m[0][0]);
+        z = 0;
+    }
+    auto tidy = [](float d) {  // remove float noise such as 44.99998
+        float r = std::round(d * 1000.f) / 1000.f;
+        return r == 0.f ? 0.f : r;
+    };
+    return {tidy(deg(x)), tidy(deg(y)), tidy(deg(z))};
+}
 
 // Object <-> world transform: world = R*S*p + t
 struct Xform {

@@ -24,9 +24,22 @@ inline bool isInfinitePlane(int t) { return t == OT_WATER || t == OT_CLOUD || t 
 
 enum TexType {
     TX_SOLID, TX_STRATA, TX_MARBLE, TX_GRANITE, TX_ALTITUDE, TX_WOOD,
-    TX_CHECKER, TX_MOTTLED, TX_LAVA, TX_WAVES, TX_COUNT
+    TX_CHECKER, TX_MOTTLED, TX_LAVA, TX_WAVES, TX_IMAGE, TX_COUNT
 };
 const char* texTypeName(int t);
+
+// How an imported picture is wrapped onto an object
+enum TexMap { TM_AUTO, TM_BOX, TM_TOP, TM_SPHERE, TM_CYLINDER, TM_COUNT };
+const char* texMapName(int m);
+
+// An imported picture (immutable once loaded, shared between scene copies)
+struct TexImage {
+    int w = 0, h = 0;
+    std::vector<uint32_t> px;  // ARGB, row 0 at the top
+    V3 avg{0.5f, 0.5f, 0.5f};  // average color, used to fade distant ground
+    std::string path;
+    V3 sample(float u, float v) const;  // bilinear, repeats outside [0,1]
+};
 
 struct Material {
     std::string name = "Default";
@@ -35,6 +48,10 @@ struct Material {
     float texScale = 1.f;
     float diffuse = 0.85f, ambient = 0.6f, specular = 0.3f, shininess = 40.f;
     float metallic = 0.f, reflect = 0.f, transp = 0.f, ior = 1.45f, bump = 0.f, emit = 0.f;
+    // imported picture (tex == TX_IMAGE)
+    std::string imagePath;
+    std::shared_ptr<const TexImage> image;
+    int mapping = TM_AUTO;
 };
 const std::vector<Material>& materialPresets();
 

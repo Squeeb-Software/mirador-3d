@@ -21,8 +21,29 @@ const char* objTypeName(int t) {
 }
 const char* texTypeName(int t) {
     static const char* n[] = {"Solid", "Strata", "Marble", "Granite", "Altitude",
-                              "Wood", "Checker", "Mottled", "Lava", "Waves"};
+                              "Wood", "Checker", "Mottled", "Lava", "Waves", "Image"};
     return (t >= 0 && t < TX_COUNT) ? n[t] : "?";
+}
+const char* texMapName(int m) {
+    static const char* n[] = {"Auto", "Box", "Top", "Ball", "Tube"};
+    return (m >= 0 && m < TM_COUNT) ? n[m] : "?";
+}
+
+V3 TexImage::sample(float u, float v) const {
+    if (w <= 0 || h <= 0 || !std::isfinite(u) || !std::isfinite(v)) return V3(1, 0, 1);
+    double x = (double)u * w - 0.5, y = (double)v * h - 0.5;
+    double fx = std::floor(x), fy = std::floor(y);
+    float tx = (float)(x - fx), ty = (float)(y - fy);
+    auto wrap = [](double i, int n) {
+        long long k = (long long)std::fmod(i, (double)n);
+        return (int)(k < 0 ? k + n : k);
+    };
+    int x0 = wrap(fx, w), x1 = (x0 + 1) % w, y0 = wrap(fy, h), y1 = (y0 + 1) % h;
+    auto at = [&](int xx, int yy) {
+        uint32_t p = px[(size_t)yy * w + xx];
+        return V3((float)((p >> 16) & 255), (float)((p >> 8) & 255), (float)(p & 255)) * (1.f / 255.f);
+    };
+    return mix(mix(at(x0, y0), at(x1, y0), tx), mix(at(x0, y1), at(x1, y1), tx), ty);
 }
 
 // ------------------------------------------------------------------ presets
@@ -662,12 +683,38 @@ static std::string dec(const std::string& s) {
     return r;
 }
 
+// file paths may hold spaces and underscores: percent-encode anything unusual
+static std::string encPath(const std::string& s) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string r;
+    for (unsigned char c : s) {
+        if (c <= 32 || c == '%' || c >= 127) { r += '%'; r += hex[c >> 4]; r += hex[c & 15]; }
+        else r += (char)c;
+    }
+    return r.empty() ? "%00" : r;
+}
+static std::string decPath(const std::string& s) {
+    std::string r;
+    for (size_t i = 0; i < s.size(); i++) {
+        auto hx = [](char c) {
+            return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        };
+        if (s[i] == '%' && i + 2 < s.size() && hx(s[i + 1]) >= 0 && hx(s[i + 2]) >= 0) {
+            int v = hx(s[i + 1]) * 16 + hx(s[i + 2]);
+            if (v) r += (char)v;
+            i += 2;
+        } else r += s[i];
+    }
+    return r;
+}
+
 static void writeMat(std::ostream& o, const Material& m) {
     o << "mat " << enc(m.name) << ' ';
     wv(o, m.c1); wv(o, m.c2); wv(o, m.c3);
     o << m.tex << ' ' << m.texScale << ' ' << m.diffuse << ' ' << m.ambient << ' ' << m.specular << ' '
       << m.shininess << ' ' << m.metallic << ' ' << m.reflect << ' ' << m.transp << ' ' << m.ior << ' '
       << m.bump << ' ' << m.emit << '\n';
+    if (!m.imagePath.empty()) o << "img " << m.mapping << ' ' << encPath(m.imagePath) << '\n';
 }
 static void readMat(std::istream& i, Material& m) {
     std::string n;
@@ -769,6 +816,11 @@ bool loadScene(Scene& s, const std::string& path, std::string& err) {
             cur->pos = rv(in); cur->rot = rv(in); cur->scl = rv(in);
         } else if (tok == "mat" && cur) {
             readMat(in, cur->mat);
+        } else if (tok == "img" && cur) {
+            std::string p;
+            in >> cur->mat.mapping >> p;
+            cur->mat.mapping = std::max(0, std::min(TM_COUNT - 1, cur->mat.mapping));
+            cur->mat.imagePath = decPath(p);
         } else if (tok == "light" && cur) {
             cur->lightColor = rv(in);
             in >> cur->lightPower;
