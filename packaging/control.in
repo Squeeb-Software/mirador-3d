@@ -1,7 +1,7 @@
 Package: mirador-3d
 Version: @VERSION@
 Section: graphics
-Homepage: https://github.com/librelifecode/mirador-3d
+Homepage: https://github.com/Squeeb-Software/mirador-3d
 Priority: optional
 Architecture: @ARCH@
 Installed-Size: @SIZE@

@@ -14,14 +14,14 @@ Add the APT repository once, and updates arrive with `sudo apt upgrade`:
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://librelifecode.github.io/mirador-3d/mirador-3d.gpg | sudo tee /etc/apt/keyrings/mirador-3d.gpg > /dev/null
-sudo curl -fsSLo /etc/apt/sources.list.d/mirador-3d.sources https://librelifecode.github.io/mirador-3d/mirador-3d.sources
+curl -fsSL https://squeeb-software.github.io/mirador-3d/mirador-3d.gpg | sudo tee /etc/apt/keyrings/mirador-3d.gpg > /dev/null
+sudo curl -fsSLo /etc/apt/sources.list.d/mirador-3d.sources https://squeeb-software.github.io/mirador-3d/mirador-3d.sources
 sudo apt update
 sudo apt install mirador-3d
 ```
 
 Or download the `.deb` for your machine from the
-[latest release](https://github.com/librelifecode/mirador-3d/releases/latest) and install it
+[latest release](https://github.com/Squeeb-Software/mirador-3d/releases/latest) and install it
 with `sudo apt install ./mirador-3d_*.deb`.
 
 The package installs `/usr/bin/mirador`, a desktop menu entry and icon, a manual page

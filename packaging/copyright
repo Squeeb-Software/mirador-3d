@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Mirador 3D
-Source: https://github.com/librelifecode/mirador-3d
+Source: https://github.com/Squeeb-Software/mirador-3d
 
 Files: *
 Copyright: 2026 librelifecode

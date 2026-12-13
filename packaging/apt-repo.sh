@@ -13,7 +13,7 @@
 #                     Release.gpg). Without it the repository is unsigned.
 #   REQUIRE_SIGNING   set to 1 to fail when APT_SIGNING_KEY is missing.
 #   REPO_URL          public URL of OUT_DIR
-#                     (default https://librelifecode.github.io/mirador-3d).
+#                     (default https://squeeb-software.github.io/mirador-3d).
 set -eu
 
 if [ $# -ne 2 ]; then
@@ -22,7 +22,7 @@ if [ $# -ne 2 ]; then
 fi
 DEB_DIR=$1
 OUT=$2
-REPO_URL=${REPO_URL:-https://librelifecode.github.io/mirador-3d}
+REPO_URL=${REPO_URL:-https://squeeb-software.github.io/mirador-3d}
 REPO_URL=${REPO_URL%/}
 SUITE=stable
 COMP=main
@@ -169,7 +169,7 @@ $ROWS
 <pre><code>sudo apt remove mirador-3d
 sudo rm /etc/apt/sources.list.d/mirador-3d.sources /etc/apt/keyrings/mirador-3d.gpg</code></pre>
 
-  <footer>Source code and release notes: <a href="https://github.com/librelifecode/mirador-3d">github.com/librelifecode/mirador-3d</a>. Mirador 3D is free software under the GNU GPL version 3 or later.</footer>
+  <footer>Source code and release notes: <a href="https://github.com/Squeeb-Software/mirador-3d">github.com/Squeeb-Software/mirador-3d</a>. Mirador 3D is free software under the GNU GPL version 3 or later.</footer>
 </main>
 </body>
 </html>
