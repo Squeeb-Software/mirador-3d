@@ -1,3 +1,18 @@
+mirador-3d (1.1.0) stable; urgency=medium
+
+  * Import pictures as textures: in the Materials Lab, Import Image loads
+    PNG, JPG, WebP, BMP, TGA, GIF or TIFF files. Choose how the picture
+    wraps onto the object (Auto, Box, Top, Ball or Tube) and how often it
+    repeats. Scenes remember the picture, and look for it in the scene's
+    folder if it has moved.
+  * Easier rotation: in Rotate mode, drag the red, green or blue ring to
+    turn an object around the X, Y or Z axis (hold Ctrl to snap to 15
+    degrees). New X-/X+/Y-/Y+/Z-/Z+ buttons on the Edit palette, and the
+    [ and ] keys, turn the selection 15 degrees (Shift+[ ] for 1 degree).
+  * The package now depends on libsdl3-image0.
+
+ -- librelifecode <librelifecode@users.noreply.github.com>  Sun, 13 Dec 2026 04:45:48 +0000
+
 mirador-3d (1.0.0) stable; urgency=medium
 
   * First stable release.

@@ -4,7 +4,7 @@
 # (without libsdl3-image-dev it still builds, but can only import BMP textures)
 
 APP      := mirador
-VERSION  := 1.0.0
+VERSION  := 1.1.0
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g0
 CXXFLAGS += -std=c++17 -pthread -Wall -Wextra -Wno-unused-parameter -fno-math-errno
